@@ -16,10 +16,11 @@
  * tick from src/song_rom.v (generated from the TT03 tables) instead of being
  * copied into registers.
  *
- * Extra outputs for an audio synth (not used by the top level):
- *   note_start : one-tick strobe (with ce) when a note or rest starts
- *   note_div   : divider of the current note; TT03 period is note_div + 1 ticks
- *                (0 = rest; only valid while the note sounds, not in the gap)
+ * Outputs for audio_synth.v (no new state):
+ *   note_start  : one-tick strobe (with ce) when a note or rest starts
+ *   env_tick    : envelope decay strobe (~23.4 Hz, 2/3/5/10 ticks per note length)
+ *   tone_count  : current square-wave divider count
+ *   tone_period : divider of the sounding note (0 = rest or inter-note gap)
  */
 
 `default_nettype none
@@ -30,7 +31,9 @@ module shadow1229_player (
     output wire [7:0] io_out,
     output wire       song_wrap,
     output wire       note_start,
-    output wire [7:0] note_div
+    output wire       env_tick,
+    output wire [7:0] tone_count,
+    output wire [7:0] tone_period
 );
 
   wire clk   = io_in[0];
@@ -73,10 +76,12 @@ module shadow1229_player (
   wire load        = gap && (cycle == 2'd3);
   wire next_phrase = step && last_note;
 
-  assign io_out     = {6'b0, ~speaker, speaker};
-  assign song_wrap  = next_phrase && (phrase_address == 8'd255);
-  assign note_start = ce && load;
-  assign note_div   = freq;
+  assign io_out      = {6'b0, ~speaker, speaker};
+  assign song_wrap   = next_phrase && (phrase_address == 8'd255);
+  assign note_start  = ce && load;
+  assign env_tick    = ce && (cycle == 2'd3) && ({ticks[8:7], ticks[4:0]} == 7'b11_10001);
+  assign tone_count  = counter;
+  assign tone_period = (gap && (cycle != 2'd0)) ? 8'd0 : freq;
 
   always @(posedge clk) begin
     if (reset) begin

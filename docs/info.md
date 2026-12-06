@@ -12,7 +12,7 @@ You can also include images in this folder and reference them in the markdown. E
 This project plays the full 219-second *Bad Apple!!* chiptune melody alongside synchronized 640x480 @ 60 Hz VGA silhouette video, stored entirely in GF180 standard-cell logic gates on a 1x2 Tiny Tapeout tile with zero external memory.
 
 - **Single-clock architecture (25.175 MHz)**: A modulo-2098 counter generates a single-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error) with no derived clocks.
-- **Song engine (`player.v`, `song_rom.v`)**: Plays exactly the same 12 kHz bitstream as `shadow1229/tt03-bad-apple` (checked tick for tick against the original Verilog) from 153 phrase ids pointing at 22 phrases of up to 8 notes, driving a 1-bit square wave differentially on `uio[7]` and `uio[6]`. It is a lean rewrite: 33 flip-flops instead of 175 and about 9,600 um2 of GF180 cells instead of 22,900, which pays for more video keyframes (see "Lean song engine" below).
+- **Song engine (`player.v`, `song_rom.v`, `audio_synth.v`)**: Plays exactly the same 12 kHz bitstream as `shadow1229/tt03-bad-apple` (checked tick for tick against the original Verilog) from 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop). It is a lean rewrite: 33 flip-flops instead of 175 and about 9,600 um2 of GF180 cells instead of 22,900 (see "Lean song engine" below). With `ui[2] = 0` (default), it drives the original TT03 1-bit square wave differentially on `uio[7]` and `uio[6]`. With `ui[2] = 1`, `audio_synth` replaces the square wave with a zero-DC 25% duty pulse wave at the same pitch, shaped by a per-note exponential decay envelope (max at note start, decaying ~23.4 times/s with a floor of 1 so it reaches 0 cleanly) and output through a 7-bit first-order sigma-delta DAC running at 25.175 MHz (centered at exact mid-rail 64/128 so note attacks and rests produce no DC offset or thump).
 - **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
   - Stores **131 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.598 fps`, one new picture every 1.7 s), scaled 20x20 per half-coarse pixel to fill the entire 640x480 VGA frame cleanly.
   - **Smooth edges (`ui[1] = 0`, default)**: reuses the two registered coarse row buffers (`row_cur`, `row_nb`) and symmetric up/down pixel-repeat counters (`x_sub`, `y_sub`) to evaluate a multiplier-free piecewise-linear signed distance along 45-degree corners, horizontal/vertical edges, and checkerboard junctions, producing a 4-bit grey level (`0..12`). A 2x2 Bayer ordered dither with full frame-parity inversion (`t -> 3 - t` on alternate frames) quantizes this to 2-bit greyscale (`0..3`) on the Tiny VGA PMOD.
@@ -26,7 +26,8 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 |---|---|---|
 | `ui[0]` | Input | `pause` (1 freezes song and video together; VGA sync keeps running) |
 | `ui[1]` | Input | `hard edges` (0 = smooth dithered edges, 1 = hard black/white Scale2x) |
-| `ui[7:2]` | Input | Unused |
+| `ui[2]` | Input | `audio mode` (0 = TT03 square wave, 1 = 25% pulse with per-note decay through a 25.175 MHz sigma-delta DAC) |
+| `ui[7:3]` | Input | Unused |
 | `uo[0]` | Output | Tiny VGA `R1` |
 | `uo[1]` | Output | Tiny VGA `G1` |
 | `uo[2]` | Output | Tiny VGA `B1` |
@@ -35,7 +36,7 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 | `uo[5]` | Output | Tiny VGA `G0` |
 | `uo[6]` | Output | Tiny VGA `B0` |
 | `uo[7]` | Output | Tiny VGA `HSYNC` (active low) |
-| `uio[7]` | Output | 1-bit audio square wave (`audio +`, TT Audio PMOD) |
+| `uio[7]` | Output | 1-bit audio (`audio +`, TT Audio PMOD) |
 | `uio[6]` | Output | Inverted 1-bit audio (`audio -`, differential piezo/speaker) |
 | `uio[5:0]` | Input (Hi-Z) | Unused (`uio_oe = 8'b1100_0000`) |
 
@@ -45,8 +46,8 @@ The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LS
 
 1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
 2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
-3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0` and `ui[1] = 0`, and release `rst_n`.
-4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1); pulse `rst_n` low to restart from the beginning.
+3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, `ui[1] = 0`, and `ui[2] = 0` (TT03 square wave) or `ui[2] = 1` (enhanced 25% pulse + decay + sigma-delta DAC), and release `rst_n`.
+4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1); toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
 
 ## External hardware
 
@@ -91,4 +92,5 @@ For an add-on synth the player also exports `note_start` (one-tick strobe, with 
 - **Song player**: Adapted from [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple) (Apache-2.0).
 - **Source frame data**: 80x60 1-bit Bad Apple frames from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player) (Apache-2.0); kept out of git (only the synthesized Boolean ROM is committed).
 - **Prior art**: Inspired by [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple) (pure-gate Bad Apple video on Tiny Tapeout).
+- **Audio synth inspiration**: 25% pulse, exponential envelope, and 1-bit sigma-delta DAC inspired by Andy Sloane's [tt08-nyan](https://github.com/a1k0n/tt08-nyan) ([Pure Silicon Demo Coding](https://www.a1k0n.net/2025/12/19/tiny-tapeout-demo.html)).
 - **Original work**: *Bad Apple!!* shadow-art PV by Anira; song by Alstroemeria Records feat. nomico, arranged from the original composition by ZUN / Team Shanghai Alice.

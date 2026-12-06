@@ -25,8 +25,10 @@ module song_loop_tb;
       .ce        (1'b1),
       .io_out    (dut_out),
       .song_wrap (dut_wrap),
-      .note_start(),
-      .note_div  ()
+      .note_start (),
+      .env_tick   (),
+      .tone_count (),
+      .tone_period()
   );
 
   wire ref_wrap = (ref_i.counter_cycle == 2'd0) && (ref_i.n_note == 3'd0) &&
