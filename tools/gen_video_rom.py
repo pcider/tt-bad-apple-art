@@ -179,7 +179,19 @@ def compute_vga_geometry(w_hi, h_hi):
     return scale, x_off, y_off, disp_w, disp_h
 
 
-def build_strategy5_keyframes(raw, n_src, w_hi, h_hi, n_kf, select_mode):
+def kf_index_at_ticks(params, song_ticks):
+    n_kf = params['keyframes']
+    ticks_per_kf = params['ticks_per_kf']
+    if params.get('clip_mode', False):
+        clip_ticks = n_kf * ticks_per_kf
+        start_ticks = params['clip_start_ticks']
+        phase_ticks = (song_ticks - start_ticks) % clip_ticks
+        return phase_ticks // ticks_per_kf
+    return min(n_kf - 1, song_ticks // ticks_per_kf)
+
+
+def build_strategy5_keyframes(raw, n_src, w_hi, h_hi, n_kf, select_mode,
+                              clip_mode=False, clip_start_ticks=0, ticks_per_kf=0):
     w_lo = w_hi // 2
     h_lo = h_hi // 2
     x_lo = build_box_map(SRC_W, w_lo)
@@ -187,15 +199,23 @@ def build_strategy5_keyframes(raw, n_src, w_hi, h_hi, n_kf, select_mode):
     x_hi = build_box_map(SRC_W, w_hi)
     y_hi = build_box_map(SRC_H, h_hi)
 
+    total_song_ticks = int(round(SONG_DURATION_S * SONG_TICK_HZ))
+
     kf_lo = []
     kf_rec = []
     kf_target_hi = []
     kf_mid_hi = []
 
     for k in range(n_kf):
-        f0 = (k * n_src) // n_kf
-        f1 = max(f0 + 1, ((k + 1) * n_src) // n_kf)
-        mid = (f0 + f1) // 2
+        if clip_mode:
+            t0 = clip_start_ticks + k * ticks_per_kf
+            t1 = clip_start_ticks + (k + 1) * ticks_per_kf
+            f0 = max(0, min(n_src - 1, (t0 * n_src) // total_song_ticks))
+            f1 = max(f0 + 1, min(n_src, (t1 * n_src) // total_song_ticks))
+        else:
+            f0 = (k * n_src) // n_kf
+            f1 = max(f0 + 1, ((k + 1) * n_src) // n_kf)
+        mid = min(n_src - 1, (f0 + f1) // 2)
         mid_rows80 = decode_frame_rows(raw, mid)
         mid_hi = downsample_frame_int(mid_rows80, w_hi, h_hi, x_hi, y_hi)
         kf_mid_hi.append(mid_hi)
@@ -250,15 +270,26 @@ def build_strategy5_keyframes(raw, n_src, w_hi, h_hi, n_kf, select_mode):
     static_target_acc = 100.0 * (tot_static - err_tgt) / tot_static
     static_mid_acc = 100.0 * (tot_static - err_mid) / tot_static
 
-    # Full 219 s time-averaged pixel accuracy across all 6,562 source frames
+    # Time-averaged pixel accuracy across the evaluated span (clip window or full 219 s)
     err_time = 0
-    for fi in range(n_src):
-        k = min(n_kf - 1, (fi * n_kf) // n_src)
+    if clip_mode:
+        clip_ticks = n_kf * ticks_per_kf
+        fi0 = max(0, min(n_src - 1, (clip_start_ticks * n_src) // total_song_ticks))
+        fi1 = max(fi0 + 1, min(n_src, ((clip_start_ticks + clip_ticks) * n_src) // total_song_ticks))
+        eval_frames = range(fi0, fi1)
+    else:
+        eval_frames = range(n_src)
+    for fi in eval_frames:
+        if clip_mode:
+            t_fi = (fi * total_song_ticks) // n_src
+            k = min(n_kf - 1, max(0, (t_fi - clip_start_ticks) // ticks_per_kf))
+        else:
+            k = min(n_kf - 1, (fi * n_kf) // n_src)
         rec = kf_rec[k]
         src_hi = downsample_frame_int(decode_frame_rows(raw, fi), w_hi, h_hi, x_hi, y_hi)
         for yy in range(h_hi):
             err_time += (rec[yy] ^ src_hi[yy]).bit_count()
-    tot_time = n_src * w_hi * h_hi
+    tot_time = len(eval_frames) * w_hi * h_hi
     time_avg_acc = 100.0 * (tot_time - err_time) / tot_time
 
     return kf_lo, kf_rec, {
@@ -310,8 +341,21 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
     h_lo = params['coarse_height']
     n_kf = params['keyframes']
     kfb = max(1, (n_kf - 1).bit_length())
+    tb = max(1, (params['ticks_per_kf'] - 1).bit_length())
     yb = max(1, (h_lo - 1).bit_length())
     ab = kfb + yb
+    clip_mode = params.get('clip_mode', False)
+    init_kf = params.get('init_kf', 0)
+    init_tick = params.get('init_tick', 0)
+
+    if clip_mode:
+        span_desc = 'Clip [%.2fs, %.2fs) (%.2fs) time-averaged accuracy' % (
+            params['clip_start_s'],
+            params['clip_start_s'] + params['clip_actual_s'],
+            params['clip_actual_s'],
+        )
+    else:
+        span_desc = 'Full %.2fs time-averaged accuracy' % params['song_duration_s']
 
     lines = [
         '/*',
@@ -320,8 +364,8 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         ' * Effective resolution: %dx%d (coarse %dx%d), %d keyframes (%.3f fps).' % (
             params['eff_width'], params['eff_height'], w_lo, h_lo, n_kf, params['fps']
         ),
-        ' * Full 219.07s time-averaged accuracy: %.2f%% | Static KF accuracy: %.2f%%.' % (
-            params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
+        ' * %s: %.2f%% | Static KF accuracy: %.2f%%.' % (
+            span_desc, params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
         ),
         ' * SPDX-License-Identifier: Apache-2.0',
         ' */',
@@ -329,9 +373,13 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         '`default_nettype none',
         '',
         'module video_rom_cfg (',
-        '    output wire [8:0]  n_kf_m1,',
-        '    output wire [8:0]  kf_mask,',
+        '    output wire [9:0]  n_kf_m1,',
+        '    output wire [9:0]  kf_mask,',
         '    output wire [15:0] ticks_per_kf_m1,',
+        '    output wire [15:0] tick_mask,',
+        '    output wire [9:0]  init_kf,',
+        '    output wire [15:0] init_tick,',
+        '    output wire        clip_loop,',
         '    output wire [4:0]  w_lo_m1,',
         '    output wire [4:0]  h_lo_m1,',
         '    output wire [31:0] w_mask,',
@@ -341,9 +389,13 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         '    output wire [9:0]  y_off,',
         '    output wire [9:0]  y_end',
         ');',
-        '    assign n_kf_m1         = 9\'d%d;' % (n_kf - 1),
-        '    assign kf_mask         = 9\'h%03x;' % ((1 << kfb) - 1),
+        '    assign n_kf_m1         = 10\'d%d;' % (n_kf - 1),
+        '    assign kf_mask         = 10\'h%03x;' % ((1 << kfb) - 1),
         '    assign ticks_per_kf_m1 = 16\'d%d;' % (params['ticks_per_kf'] - 1),
+        '    assign tick_mask       = 16\'h%04x;' % ((1 << tb) - 1),
+        '    assign init_kf         = 10\'d%d;' % init_kf,
+        '    assign init_tick       = 16\'d%d;' % init_tick,
+        '    assign clip_loop       = 1\'b%d;' % (1 if clip_mode else 0),
         '    assign w_lo_m1         = 5\'d%d;' % (w_lo - 1),
         '    assign h_lo_m1         = 5\'d%d;' % (h_lo - 1),
         '    assign w_mask          = 32\'h%08x;' % ((1 << w_lo) - 1),
@@ -355,7 +407,7 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         'endmodule',
         '',
         'module video_rom (',
-        '    input  wire [8:0]  kf,',
+        '    input  wire [9:0]  kf,',
         '    input  wire [4:0]  y,',
         '    output wire [31:0] row',
         ');',
@@ -387,8 +439,8 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         lines.append('    assign row = row_lo;')
 
     unused_parts = []
-    if kfb < 9:
-        unused_parts.append('kf[8:%d]' % kfb)
+    if kfb < 10:
+        unused_parts.append('kf[9:%d]' % kfb)
     if yb < 5:
         unused_parts.append('y[4:%d]' % yb)
     if unused_parts:
@@ -568,7 +620,11 @@ def parse_args(argv):
     p.add_argument('--keyframes', type=int, default=0,
                    help='Explicit keyframe count (overrides --size and --fps)')
     p.add_argument('--fps', type=float, default=0.0,
-                   help='Target keyframe fps over 219.07s (overrides --size)')
+                   help='Target keyframe fps (over 219.07s, or clip length if --clip-seconds is set)')
+    p.add_argument('--clip-start', type=float, default=0.0,
+                   help='Start time in seconds of real-motion clip window')
+    p.add_argument('--clip-seconds', type=float, default=0.0,
+                   help='Length in seconds of real-motion clip window (0 = full song)')
     p.add_argument('--size', type=int, default=52,
                    help='Single SIZE knob (10..100) to scale ROM size down cleanly')
     p.add_argument('--select', choices=['consensus', 'midpoint'], default='consensus',
@@ -589,27 +645,58 @@ def main(argv=None):
         raise ValueError('effective resolution must be even')
 
     raw, n_src = load_source_frames(args.input)
+    clip_mode = args.clip_seconds > 0.0
 
-    if args.keyframes > 0:
-        n_kf = args.keyframes
-    elif args.fps > 0.0:
-        n_kf = max(16, int(round(args.fps * SONG_DURATION_S)))
+    if clip_mode:
+        if args.clip_start < 0.0 or args.clip_start + args.clip_seconds > SONG_DURATION_S + 0.01:
+            raise ValueError('clip window must lie within [0, %.2f]' % SONG_DURATION_S)
+        if args.keyframes > 0:
+            n_kf = args.keyframes
+            ticks_per_kf = max(1, int(round(args.clip_seconds * SONG_TICK_HZ / float(n_kf))))
+        elif args.fps > 0.0:
+            ticks_per_kf = max(1, int(round(SONG_TICK_HZ / args.fps)))
+            n_kf = max(2, int(round(args.clip_seconds * SONG_TICK_HZ / float(ticks_per_kf))))
+        else:
+            raise ValueError('clip mode requires --fps or --keyframes')
+        clip_start_ticks = int(round(args.clip_start * SONG_TICK_HZ))
+        clip_ticks = n_kf * ticks_per_kf
+        init_offset = (-clip_start_ticks) % clip_ticks
+        init_kf = init_offset // ticks_per_kf
+        init_tick = init_offset % ticks_per_kf
+        fps = SONG_TICK_HZ / float(ticks_per_kf)
+        clip_actual_s = clip_ticks / float(SONG_TICK_HZ)
     else:
-        base_kf = BASE_KEYFRAMES_BY_RES.get((w_hi, h_hi), 272)
-        n_kf = max(16, int(round(base_kf * args.size / 100.0)))
+        if args.keyframes > 0:
+            n_kf = args.keyframes
+        elif args.fps > 0.0:
+            n_kf = max(16, int(round(args.fps * SONG_DURATION_S)))
+        else:
+            base_kf = BASE_KEYFRAMES_BY_RES.get((w_hi, h_hi), 272)
+            n_kf = max(16, int(round(base_kf * args.size / 100.0)))
+        total_song_ticks = int(round(SONG_DURATION_S * SONG_TICK_HZ))
+        ticks_per_kf = max(1, int(round(total_song_ticks / float(n_kf))))
+        clip_start_ticks = 0
+        init_kf = 0
+        init_tick = 0
+        fps = n_kf / SONG_DURATION_S
+        clip_actual_s = SONG_DURATION_S
 
-    if n_kf > 512:
-        raise ValueError('keyframes must be <= 512 for 9-bit index')
+    if n_kf > 1024:
+        raise ValueError('keyframes must be <= 1024 for 10-bit index')
 
     scale, x_off, y_off, disp_w, disp_h = compute_vga_geometry(w_hi, h_hi)
-    total_song_ticks = int(round(SONG_DURATION_S * SONG_TICK_HZ))
-    ticks_per_kf = max(1, int(round(total_song_ticks / float(n_kf))))
-    fps = n_kf / SONG_DURATION_S
 
     params = {
         'strategy': args.strategy,
         'size_knob': args.size,
         'select_mode': args.select,
+        'clip_mode': clip_mode,
+        'clip_start_s': round(args.clip_start, 4) if clip_mode else 0.0,
+        'clip_seconds_s': round(args.clip_seconds, 4) if clip_mode else SONG_DURATION_S,
+        'clip_actual_s': round(clip_actual_s, 4),
+        'clip_start_ticks': clip_start_ticks,
+        'init_kf': init_kf,
+        'init_tick': init_tick,
         'eff_width': w_hi,
         'eff_height': h_hi,
         'coarse_width': w_hi // 2,
@@ -629,7 +716,10 @@ def main(argv=None):
 
     if args.strategy == '5':
         kf_lo, _, metrics = build_strategy5_keyframes(
-            raw, n_src, w_hi, h_hi, n_kf, args.select
+            raw, n_src, w_hi, h_hi, n_kf, args.select,
+            clip_mode=clip_mode,
+            clip_start_ticks=clip_start_ticks,
+            ticks_per_kf=ticks_per_kf,
         )
         params.update(metrics)
         emit_strategy5_verilog(args.out_verilog, kf_lo, params)
@@ -649,15 +739,27 @@ def main(argv=None):
     with open(args.out_json, 'w') as f:
         json.dump(params_json, f, indent=2)
 
-    print('Strategy %s | %dx%d eff (%dx%d coarse) | %d kf (%.3f fps) | SIZE=%d' % (
-        params['strategy'], w_hi, h_hi, w_hi // 2, h_hi // 2, n_kf, fps, args.size
-    ))
-    print('VGA %dx%d scale=%dx offset=(%d,%d) | ticks_per_kf=%d' % (
-        disp_w, disp_h, scale, x_off, y_off, ticks_per_kf
-    ))
-    print('Time-averaged accuracy (219.07s): %.3f%% | Static KF accuracy: %.3f%%' % (
-        params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
-    ))
+    if clip_mode:
+        print('Strategy %s | CLIP [%.2fs, %.2fs) (%.2fs) | %dx%d eff (%dx%d coarse) | %d kf (%.3f fps)' % (
+            params['strategy'], args.clip_start, args.clip_start + clip_actual_s,
+            clip_actual_s, w_hi, h_hi, w_hi // 2, h_hi // 2, n_kf, fps
+        ))
+        print('VGA %dx%d scale=%dx offset=(%d,%d) | ticks_per_kf=%d | init_kf=%d init_tick=%d' % (
+            disp_w, disp_h, scale, x_off, y_off, ticks_per_kf, init_kf, init_tick
+        ))
+        print('Clip time-averaged accuracy: %.3f%% | Static KF accuracy: %.3f%%' % (
+            params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
+        ))
+    else:
+        print('Strategy %s | %dx%d eff (%dx%d coarse) | %d kf (%.3f fps) | SIZE=%d' % (
+            params['strategy'], w_hi, h_hi, w_hi // 2, h_hi // 2, n_kf, fps, args.size
+        ))
+        print('VGA %dx%d scale=%dx offset=(%d,%d) | ticks_per_kf=%d' % (
+            disp_w, disp_h, scale, x_off, y_off, ticks_per_kf
+        ))
+        print('Time-averaged accuracy (219.07s): %.3f%% | Static KF accuracy: %.3f%%' % (
+            params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
+        ))
     return 0
 
 
