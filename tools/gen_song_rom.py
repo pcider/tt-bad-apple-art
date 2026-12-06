@@ -12,11 +12,13 @@ LFSR_TAPS = (10, 8)
 LFSR_END = (1 << LFSR_BITS) - 1
 LENGTHS = (326, 435, 652, 1304)
 
-# Code assignments (free choices that only change how small the logic gets).
-# phrase codes keep bit 4 = TT03 phrase type; tone codes are per phrase type.
-PHRASE_CODE = {}
-TONE_CODE = [list(range(16)), list(range(16))]
-LENGTH_CODE = {326: 0, 435: 1, 652: 2, 1304: 3}
+# Code assignments: free choices that only change how small the logic gets
+# (picked by a simulated-annealing search on GF180 synthesis area). Phrase codes
+# keep bit 4 = TT03 phrase type and 0 = the silent phrase; tone codes are per type.
+PHRASE_CODE = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 11, 7: 7, 8: 8, 9: 9, 10: 10, 11: 6, 12: 12, 13: 13, 16: 22, 17: 17, 18: 18, 19: 19, 20: 20, 21: 21, 22: 16, 23: 23}
+TONE_CODE = [[3, 7, 2, 12, 4, 14, 6, 1, 8, 9, 10, 11, 0, 13, 15, 5],
+             [0, 1, 2, 7, 4, 12, 6, 3, 8, 9, 15, 13, 10, 5, 14, 11]]
+LENGTH_CODE = {326: 2, 435: 3, 652: 0, 1304: 1}
 
 
 def module_text(text, name):
