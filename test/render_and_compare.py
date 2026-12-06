@@ -40,17 +40,22 @@ def main():
     ticks_per_kf = params['ticks_per_kf']
     n_kf = params['keyframes']
 
-    cases = [
+    base_cases = [
         ('frame_014s', 168000),
         ('frame_029s', 348000),
         ('frame_060s', 720000),
         ('frame_121s', 1452000),
     ]
+    cases = []
+    for base, song_ticks in base_cases:
+        cases.append((base, song_ticks, False, 0))
+        cases.append((base + '_odd', song_ticks, False, 1))
+        cases.append((base + '_hard', song_ticks, True, 0))
 
     total_mismatches = 0
     total_pixels = 0
 
-    for name, song_ticks in cases:
+    for name, song_ticks, hard_edges, frame_odd in cases:
         raw_path = os.path.join(ROOT, 'test', 'out', name + '.raw')
         png_path = os.path.join(ROOT, 'test', 'out', name + '.png')
         with open(raw_path, 'rb') as f:
@@ -62,7 +67,9 @@ def main():
         write_gray_png(png_path, 640, 480, sim_rows)
 
         kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+        ref_rows = gen_video_rom.render_vga_frame_from_params(
+            params, kf_idx, hard_edges=hard_edges, frame_odd=frame_odd
+        )
 
         mismatches = 0
         for y in range(480):
@@ -74,8 +81,8 @@ def main():
                         mismatches += 1
         total_mismatches += mismatches
         total_pixels += 640 * 480
-        print('FRAME %s (t=%.1fs, kf=%d): mismatches=%d -> %s' % (
-            name, song_ticks / 12000.0, kf_idx, mismatches, png_path
+        print('FRAME %s (t=%.1fs, kf=%d, hard=%d, odd=%d): mismatches=%d -> %s' % (
+            name, song_ticks / 12000.0, kf_idx, int(hard_edges), frame_odd, mismatches, png_path
         ))
 
     print('VIDEO_COMPARE: frames=%d pixels=%d total_mismatches=%d' % (

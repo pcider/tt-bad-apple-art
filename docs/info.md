@@ -14,17 +14,19 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 - **Single-clock architecture (25.175 MHz)**: A modulo-2098 counter generates a single-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error) with no derived clocks.
 - **Song engine (`player.v`, `phrase*_db.v`, `freq_db*.v`)**: A clock-enabled port of `shadow1229/tt03-bad-apple` that stores 153 repeated 8-note phrases and a frequency divider table in combinational ROMs, driving a 1-bit square wave differentially on `uio[7]` and `uio[6]`.
 - **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
-  - Uses **Strategy 5** (half-resolution keyframes + registered row buffers + symmetric 4-neighbor Scale2x/EPX corner rounding).
-  - Stores **106 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.484 fps`), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
+  - Stores **106 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.484 fps`), scaled 20x20 per half-coarse pixel to fill the entire 640x480 VGA frame cleanly.
+  - **Smooth edges (`ui[1] = 0`, default)**: reuses the two registered coarse row buffers (`row_cur`, `row_nb`) and symmetric up/down pixel-repeat counters (`x_sub`, `y_sub`) to evaluate a multiplier-free piecewise-linear signed distance along 45-degree corners, horizontal/vertical edges, and checkerboard junctions, producing a 4-bit grey level (`0..12`). A 2x2 Bayer ordered dither with full frame-parity inversion (`t -> 3 - t` on alternate frames) quantizes this to 2-bit greyscale (`0..3`) on the Tiny VGA PMOD.
+  - **Hard edges (`ui[1] = 1`)**: selects the original symmetric 4-neighbor Scale2x/EPX corner rounding in pure black and white (`32x24` effective blocks).
   - The keyframe counter advances strictly on the 12 kHz song enable (`24,800` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
-  - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and Scale2x reads purely from flip-flops.
+  - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and pixel rendering reads purely from flip-flops.
 
 ## Pinout
 
 | Pin | Direction | Function |
 |---|---|---|
 | `ui[0]` | Input | `pause` (1 freezes song and video together; VGA sync keeps running) |
-| `ui[7:1]` | Input | Unused |
+| `ui[1]` | Input | `hard edges` (0 = smooth dithered edges, 1 = hard black/white Scale2x) |
+| `ui[7:2]` | Input | Unused |
 | `uo[0]` | Output | Tiny VGA `R1` |
 | `uo[1]` | Output | Tiny VGA `G1` |
 | `uo[2]` | Output | Tiny VGA `B1` |
@@ -37,14 +39,14 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 | `uio[6]` | Output | Inverted 1-bit audio (`audio -`, differential piezo/speaker) |
 | `uio[5:0]` | Input (Hi-Z) | Unused (`uio_oe = 8'b1100_0000`) |
 
-All six colour bits (`R1, G1, B1, R0, G0, B0`) are driven identically to produce high-contrast black-and-white silhouettes.
+The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LSB colour bits (`R0, G0, B0`) are driven identically, producing 4-level greyscale with 2x2 frame-inverted Bayer dithering in smooth mode (`ui[1] = 0`) or pure black-and-white silhouettes in hard mode (`ui[1] = 1`).
 
 ## How to test
 
 1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
 2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
-3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, and release `rst_n`.
-4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; pulse `rst_n` low to restart from the beginning.
+3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0` and `ui[1] = 0`, and release `rst_n`.
+4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1); pulse `rst_n` low to restart from the beginning.
 
 ## External hardware
 

@@ -46,7 +46,7 @@ async def test_project(dut):
         hs = (uo >> 7) & 1
         vs = (uo >> 3) & 1
         rgb_mask = uo & 0x77
-        assert rgb_mask in (0x00, 0x77), f'non-monochrome RGB bits at cyc {cyc}: {uo:#04x}'
+        assert rgb_mask in (0x00, 0x70, 0x07, 0x77), f'non-greyscale RGB bits at cyc {cyc}: {uo:#04x}'
 
         if hs == 0:
             hsync_low += 1
@@ -122,5 +122,14 @@ async def test_project(dut):
             pause_hsync_falls += 1
         prev_hs = hs
     assert pause_hsync_falls >= 149, f'VGA HSYNC stopped during pause: {pause_hsync_falls}'
+
+    # Verify hard-edge mode (ui_in[1] = 1) outputs only pure black/white RGB levels
+    dut._log.info('Verify hard-edge mode (ui_in[1]=1) produces binary black/white')
+    dut.ui_in.value = 2
+    await ClockCycles(dut.clk, 2)
+    for _ in range(800 * 10):
+        await RisingEdge(dut.clk)
+        rgb_mask = int(dut.uo_out.value) & 0x77
+        assert rgb_mask in (0x00, 0x77), f'non-binary RGB in hard mode: {rgb_mask:#04x}'
     dut.ui_in.value = 0
-    dut._log.info('Pause check OK')
+    dut._log.info('Pause and hard-edge checks OK')

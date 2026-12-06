@@ -457,18 +457,41 @@ def emit_strategy3b_verilog(out_path, kf_bands, params):
         f.write('\n'.join(lines))
 
 
-def render_vga_frame_from_params(params, kf_idx):
+def render_vga_frame_from_params(params, kf_idx, hard_edges=False, frame_odd=0):
     # Pure-Python reference matching src/video_core.v pixel-for-pixel at 640x480.
     w_lo = params['coarse_width']
     h_lo = params['coarse_height']
     scale = params['vga_scale']
+    scale_m1 = scale - 1
     x_off = params['vga_x_off']
     y_off = params['vga_y_off']
     disp_w = params['vga_disp_w']
     disp_h = params['vga_disp_h']
     kf_idx = max(0, min(params['keyframes'] - 1, kf_idx))
     rows_lo = params['coarse_rows'][kf_idx]
-    rows_hi = scale2x_frame_int(rows_lo, w_lo, h_lo)
+
+    if hard_edges:
+        rows_hi = scale2x_frame_int(rows_lo, w_lo, h_lo)
+        frame = []
+        for vy in range(VGA_H):
+            if vy < y_off or vy >= y_off + disp_h:
+                frame.append(bytes(VGA_W))
+                continue
+            ey = (vy - y_off) // scale
+            row_bits = rows_hi[ey]
+            row_out = bytearray(VGA_W)
+            for ex in range(w_lo * 2):
+                if (row_bits >> ex) & 1:
+                    x0 = x_off + ex * scale
+                    row_out[x0:x0 + scale] = b'\xff' * scale
+            frame.append(bytes(row_out))
+        return frame
+
+    diag_off = scale_m1 - 3
+    diag_hi = diag_off + 6
+    edge_lut = (7, 9, 11, 12)
+    lut85 = (0, 85, 170, 255)
+    f_odd = 1 if frame_odd else 0
 
     frame = []
     for vy in range(VGA_H):
@@ -476,12 +499,56 @@ def render_vga_frame_from_params(params, kf_idx):
             frame.append(bytes(VGA_W))
             continue
         ey = (vy - y_off) // scale
-        row_bits = rows_hi[ey]
+        y_sub_raw = (vy - y_off) % scale
+        ly = ey >> 1
+        y_half = ey & 1
+        ny = (h_lo - 1 if ly == h_lo - 1 else ly + 1) if y_half else (0 if ly == 0 else ly - 1)
+        v = (scale_m1 - y_sub_raw) if y_half else y_sub_raw
+        rc = rows_lo[ly]
+        rn = rows_lo[ny]
+        y0 = vy & 1
         row_out = bytearray(VGA_W)
-        for ex in range(w_lo * 2):
-            if (row_bits >> ex) & 1:
-                x0 = x_off + ex * scale
-                row_out[x0:x0 + scale] = b'\xff' * scale
+        for vx in range(x_off, x_off + disp_w):
+            ex = (vx - x_off) // scale
+            x_sub_raw = (vx - x_off) % scale
+            lx = ex >> 1
+            x_half = ex & 1
+            nx = (w_lo - 1 if lx == w_lo - 1 else lx + 1) if x_half else (0 if lx == 0 else lx - 1)
+            u = (scale_m1 - x_sub_raw) if x_half else x_sub_raw
+
+            c_px = (rc >> lx) & 1
+            h_nb = (rc >> nx) & 1
+            v_nb = (rn >> lx) & 1
+            d_nb = (rn >> nx) & 1
+
+            ch = h_nb ^ c_px
+            cv = v_nb ^ c_px
+            cd = d_nb ^ c_px
+            sum_uv = u + v
+
+            if ch and cv and cd:
+                if sum_uv < diag_off:
+                    l_c = 0
+                elif sum_uv >= diag_hi:
+                    l_c = 12
+                else:
+                    l_c = (sum_uv - diag_off) << 1
+            elif ch and (not cv) and cd:
+                l_c = 12 if u >= 3 else edge_lut[u]
+            elif (not ch) and cv and cd:
+                l_c = 12 if v >= 3 else edge_lut[v]
+            elif ch and cv and (not cd):
+                l_c = 12 if sum_uv >= 3 else edge_lut[sum_uv]
+            else:
+                l_c = 12
+
+            grey = l_c if c_px else (12 - l_c)
+            x0 = vx & 1
+            t = ((x0 ^ y0) << 1) | y0
+            if f_odd:
+                t = 3 - t
+            px2 = (grey + t) >> 2
+            row_out[vx] = lut85[px2]
         frame.append(bytes(row_out))
     return frame
 

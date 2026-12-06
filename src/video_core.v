@@ -6,7 +6,9 @@
  * - Derives keyframe index directly from the 12 kHz song clock enable.
  * - Reads one coarse row at a time from video_rom into registered row buffers
  *   (row_cur, row_nb), keeping ROM timing isolated to a single clock period.
- * - Applies symmetric 4-neighbor Scale2x/EPX corner rounding and scales to
+ * - Applies symmetric 4-neighbor Scale2x/EPX corner rounding (hard_edges=1) or
+ *   multiplier-free signed-distance edge smoothing with 2x2 temporally inverted
+ *   Bayer ordered dithering to 2-bit greyscale (hard_edges=0), scaling to
  *   640x480 VGA with optional centered black borders.
  */
 
@@ -17,12 +19,13 @@ module video_core (
     input  wire       rst_n,
     input  wire       song_en,
     input  wire       song_wrap,
+    input  wire       hard_edges,
     input  wire [9:0] hx,
     input  wire [9:0] vy,
     input  wire       hsync_in,
     input  wire       vsync_in,
     input  wire       active_in,
-    output reg        px_out,
+    output reg  [1:0] px_out,
     output reg        hsync_out,
     output reg        vsync_out
 );
@@ -73,11 +76,14 @@ module video_core (
   reg [31:0] row_cur;
   reg [31:0] row_nb;
 
-  // Effective coordinate and pixel-repeat counters
+  // Effective coordinate and symmetric up/down pixel-repeat counters:
+  // x_sub/y_sub count 0..scale_m1 on half=0 and scale_m1..0 on half=1, so they
+  // directly give distances (u, v) from the outer coarse-pixel boundaries.
   reg [4:0] x_sub;
   reg [5:0] eff_x;
   reg [4:0] y_sub;
   reg [5:0] eff_y;
+  reg       frame_odd;
 
   wire in_x   = (hx >= x_off) && (hx < x_end);
   wire in_y   = (vy >= y_off) && (vy < y_end);
@@ -88,18 +94,62 @@ module video_core (
   wire [4:0] ly     = eff_y[5:1];
   wire       y_half = eff_y[0];
 
+  wire x_sub_end = x_half ? (x_sub == 5'd0) : (x_sub == scale_m1);
+  wire y_sub_end = y_half ? (y_sub == 5'd0) : (y_sub == scale_m1);
+
   wire [4:0] nx = x_half ? ((lx == w_lo_m1) ? lx : (lx + 5'd1))
                          : ((lx == 5'd0)    ? 5'd0 : (lx - 5'd1));
 
   wire [4:0] ly_next = (ly == h_lo_m1) ? ly : (ly + 5'd1);
 
-  // Symmetric 4-neighbor Scale2x/EPX smoother reading only registered row buffers
+  // 4-neighbor coarse pixels from registered row buffers
   wire c_px  = row_cur[lx];
   wire h_nb  = row_cur[nx];
   wire v_nb  = row_nb[lx];
   wire d_nb  = row_nb[nx];
-  wire smooth_px = ((h_nb == v_nb) && (h_nb == d_nb)) ? h_nb : c_px;
-  wire vis_px    = in_vid ? smooth_px : 1'b0;
+
+  // Hard mode (ui[1]=1): original symmetric 4-neighbor Scale2x/EPX
+  wire hard_px = ((h_nb == v_nb) && (h_nb == d_nb)) ? h_nb : c_px;
+
+  // Smooth mode (ui[1]=0): multiplier-free piecewise-linear SDF + 2x2 Bayer dither.
+  // Polarity-normalized neighbor difference bits {ch, cv, cd}:
+  //   111 (45-deg corner): diagonal u + v = scale_m1, ramp over [scale_m1-3 .. scale_m1+3]
+  //   101 (vertical edge): ramp over u in 0..2 -> grey 7, 9, 11, else 12
+  //   011 (horiz. edge)  : ramp over v in 0..2 -> grey 7, 9, 11, else 12
+  //   110 (checkerboard) : ramp over u+v in 0..2 -> grey 7, 9, 11, else 12
+  //   other              : solid c_px (grey 12)
+  wire ch = h_nb ^ c_px;
+  wire cv = v_nb ^ c_px;
+  wire cd = d_nb ^ c_px;
+
+  wire is_111 = ch & cv & cd;
+  wire is_110 = ch & cv & (~cd);
+  wire is_101 = ch & (~cv) & cd;
+  wire is_011 = (~ch) & cv & cd;
+
+  wire [5:0] sum_uv   = {1'b0, x_sub} + {1'b0, y_sub};
+  wire [5:0] diag_off = {1'b0, scale_m1} - 6'd3;
+  wire [5:0] diag_d   = sum_uv - diag_off;
+  wire [3:0] l_diag   = (sum_uv < diag_off) ? 4'd0 :
+                        (sum_uv >= (diag_off + 6'd6)) ? 4'd12 : {diag_d[2:0], 1'b0};
+
+  wire [1:0] ed = is_101 ? ((|x_sub[4:2]) ? 2'd3 : x_sub[1:0]) :
+                  is_011 ? ((|y_sub[4:2]) ? 2'd3 : y_sub[1:0]) :
+                  is_110 ? ((|sum_uv[5:2]) ? 2'd3 : sum_uv[1:0]) : 2'd3;
+  wire [3:0] l_edge = (ed == 2'd0) ? 4'd7 :
+                      (ed == 2'd1) ? 4'd9 :
+                      (ed == 2'd2) ? 4'd11 : 4'd12;
+
+  wire [3:0] l_c = is_111 ? l_diag : l_edge;
+
+  // 2x2 Bayer matrix [0,2; 3,1], full frame-parity inversion (t -> 3 - t = ~t).
+  // For c_px=0, use identity ((12 - l_c) + t) >> 2 == ~((l_c + ~t) >> 2).
+  wire       inv_b     = frame_odd ^ (~c_px);
+  wire [1:0] bayer_eff = {hx[0] ^ vy[0] ^ inv_b, vy[0] ^ inv_b};
+  wire [3:0] dith_sum  = l_c + {2'b00, bayer_eff};
+  wire [1:0] smooth_2b = dith_sum[3:2] ^ {2{~c_px}};
+
+  wire [1:0] vis_px = in_vid ? (hard_edges ? {2{hard_px}} : smooth_2b) : 2'b00;
 
   always @(posedge clk) begin
     if (!rst_n) begin
@@ -113,7 +163,8 @@ module video_core (
       eff_x     <= 6'd0;
       y_sub     <= 5'd0;
       eff_y     <= 6'd0;
-      px_out    <= 1'b0;
+      frame_odd <= 1'b0;
+      px_out    <= 2'b00;
       hsync_out <= 1'b1;
       vsync_out <= 1'b1;
     end else begin
@@ -132,42 +183,41 @@ module video_core (
         end
       end
 
-      // 2. Horizontal effective coordinate counter
+      // 2. Horizontal effective coordinate counter (up on x_half=0, down on x_half=1)
       if ((hx == 10'd799) || (hx < x_off)) begin
         x_sub <= 5'd0;
         eff_x <= 6'd0;
       end else if (in_x) begin
-        if (x_sub == scale_m1) begin
-          x_sub <= 5'd0;
+        if (x_sub_end) begin
           eff_x <= eff_x + 6'd1;
         end else begin
-          x_sub <= x_sub + 5'd1;
+          x_sub <= x_half ? (x_sub - 5'd1) : (x_sub + 5'd1);
         end
       end
 
-      // 3. Vertical effective coordinate counter
+      // 3. Vertical effective coordinate counter (up on y_half=0, down on y_half=1)
       if (hx == 10'd799) begin
         if (vy == 10'd524) begin
           y_sub <= 5'd0;
           eff_y <= 6'd0;
         end else if (in_y) begin
-          if (y_sub == scale_m1) begin
-            y_sub <= 5'd0;
+          if (y_sub_end) begin
             eff_y <= eff_y + 6'd1;
           end else begin
-            y_sub <= y_sub + 5'd1;
+            y_sub <= y_half ? (y_sub - 5'd1) : (y_sub + 5'd1);
           end
         end
       end
 
-      // 4. Registered ROM prefetch and row-buffer swap during blanking
+      // 4. Registered ROM prefetch, row-buffer swap, and frame-parity toggle during blanking
       if ((vy == 10'd522) && (hx == 10'd0)) begin
-        rom_kf <= kf_song & kf_mask;
-        rom_y  <= 5'd0;
+        rom_kf    <= kf_song & kf_mask;
+        rom_y     <= 5'd0;
+        frame_odd <= ~frame_odd;
       end else if ((vy == 10'd522) && (hx == 10'd4)) begin
         row_cur <= rom_data & w_mask;
         row_nb  <= rom_data & w_mask;
-      end else if (in_y && (y_sub == scale_m1)) begin
+      end else if (in_y && y_sub_end) begin
         if (!y_half) begin
           if (hx == 10'd680) begin
             rom_y <= ly_next;
