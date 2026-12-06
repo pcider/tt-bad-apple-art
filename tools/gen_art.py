@@ -27,12 +27,21 @@ MARGIN_TOP_UM = 5.50
 
 # GF180MCU (gf180mcuD) layer info from wafer-space/gf180mcu:
 #   gf180mcuD/libs.tech/klayout/tech/gf180mcu.map
+#   gf180mcuD/libs.tech/klayout/tech/drc/rule_decks/metal3.drc (M3.1=0.28, M3.2a=0.28, M3.2b=0.30, M3.3=0.1444)
 #   gf180mcuD/libs.tech/klayout/tech/drc/rule_decks/metal4.drc (M4.1=0.28, M4.2a=0.28, M4.2b=0.30, M4.3=0.1444)
 #   gf180mcuD/libs.tech/klayout/tech/drc/rule_decks/metaltop.drc (11K: MT.1=0.44, MT.2a=0.46, MT.2b=0.60, MT.4=0.5625)
 PR_BOUNDARY_LAYER = (0, 0)
 GRID_NM = 5
 
 LAYER_PRESETS = {
+    'Metal3': {
+        'gds': (42, 0),
+        'lef_name': 'Metal3',
+        'min_width_um': 0.28,
+        'min_space_um': 0.28,
+        'wide_space_um': 0.30,
+        'min_area_um2': 0.1444,
+    },
     'Metal4': {
         'gds': (46, 0),
         'lef_name': 'Metal4',
@@ -64,6 +73,7 @@ def round_up_grid_nm(val_um):
 
 
 def parse_layer(spec):
+    spec = spec.strip()
     if spec in LAYER_PRESETS:
         return LAYER_PRESETS[spec]
     for info in LAYER_PRESETS.values():
@@ -87,6 +97,21 @@ def parse_layer(spec):
                 'min_area_um2': 0.1444,
             }
     raise ValueError(f'Unsupported layer specification: {spec}')
+
+
+def parse_layers(spec):
+    parts = [p.strip() for p in spec.split(',') if p.strip()]
+    if not parts:
+        raise ValueError(f'No layers specified: {spec}')
+    layers = []
+    seen = set()
+    for p in parts:
+        info = parse_layer(p)
+        if info['gds'] in seen:
+            raise ValueError(f'Duplicate GDS layer in --layers: {p}')
+        seen.add(info['gds'])
+        layers.append(info)
+    return layers
 
 
 def parse_res(res_str):
@@ -374,7 +399,7 @@ def gds_rect_boundary(layer, datatype, x0, y0, x1, y1):
     )
 
 
-def write_gds(path, cell_name, pr_w_nm, pr_h_nm, art_layer, rects):
+def write_gds(path, cell_name, pr_w_nm, pr_h_nm, layer_rects):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     ts = struct.pack('>12h', 2026, 1, 1, 0, 0, 0, 2026, 1, 1, 0, 0, 0)
     units_payload = encode_gds_real8(0.001) + encode_gds_real8(1e-9)
@@ -389,9 +414,9 @@ def write_gds(path, cell_name, pr_w_nm, pr_h_nm, art_layer, rects):
         gds_rect_boundary(PR_BOUNDARY_LAYER[0], PR_BOUNDARY_LAYER[1], 0, 0, pr_w_nm, pr_h_nm),
     ]
 
-    lay, dt = art_layer
-    for x0, y0, x1, y1 in rects:
-        chunks.append(gds_rect_boundary(lay, dt, x0, y0, x1, y1))
+    for (lay, dt), rects in layer_rects:
+        for x0, y0, x1, y1 in rects:
+            chunks.append(gds_rect_boundary(lay, dt, x0, y0, x1, y1))
 
     chunks.append(gds_record(0x07, 0x00))
     chunks.append(gds_record(0x04, 0x00))
@@ -402,7 +427,7 @@ def write_gds(path, cell_name, pr_w_nm, pr_h_nm, art_layer, rects):
     return len(data)
 
 
-def write_lef(path, cell_name, width_nm, height_nm, lef_layer_name):
+def write_lef(path, cell_name, width_nm, height_nm, lef_layer_names):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     w_um = width_nm / 1000.0
     h_um = height_nm / 1000.0
@@ -419,12 +444,15 @@ def write_lef(path, cell_name, width_nm, height_nm, lef_layer_name):
         f'  SIZE {w_um:.3f} BY {h_um:.3f} ;',
         '  SYMMETRY X Y ;',
         '  OBS',
-        f'    LAYER {lef_layer_name} ;',
-        f'      RECT 0.000 0.000 {w_um:.3f} {h_um:.3f} ;',
+    ]
+    for lef_layer_name in lef_layer_names:
+        lines.append(f'    LAYER {lef_layer_name} ;')
+        lines.append(f'      RECT 0.000 0.000 {w_um:.3f} {h_um:.3f} ;')
+    lines.extend([
         '  END',
         f'END {cell_name}',
         'END LIBRARY',
-    ]
+    ])
     with open(path, 'w') as f:
         f.write('\n'.join(lines) + '\n')
 
@@ -442,10 +470,10 @@ def write_verilog_blackbox(path, cell_name):
         f.write('\n'.join(lines) + '\n')
 
 
-def write_source_frames(meta_dir, meta, inner_frames):
+def write_source_frames(meta_dir, meta_prefix, meta, inner_frames):
     os.makedirs(meta_dir, exist_ok=True)
-    meta_path = os.path.join(meta_dir, 'source_frames.json')
-    bin_path = os.path.join(meta_dir, 'source_frames.bin')
+    meta_path = os.path.join(meta_dir, f'{meta_prefix}.json')
+    bin_path = os.path.join(meta_dir, f'{meta_prefix}.bin')
 
     with open(meta_path, 'w') as f:
         json.dump(meta, f, indent=2)
@@ -465,39 +493,52 @@ def main():
     parser.add_argument('--tile', choices=['1x1', '1x2', '2x2', '4x6'], default='1x1')
     parser.add_argument('--res', default='32x24')
     parser.add_argument('--pitch', type=float, default=None, help='Pixel pitch in um (default: width + spacing on 5 nm grid)')
-    parser.add_argument('--layer', default='Metal4', help='Art layer name or GDS L/D (default: Metal4 = 46/0)')
+    parser.add_argument('--layers', default='46/0', help='Comma-separated art layers (name or GDS L/D, default: 46/0; e.g. 46/0,42/0)')
+    parser.add_argument('--layer', default=None, help='Deprecated alias for --layers')
     parser.add_argument('--threshold', type=int, default=128)
     parser.add_argument('--video', default=os.path.join(repo_root, 'tools', 'media', 'bad_apple.mp4'))
     parser.add_argument('--gds', default=os.path.join(repo_root, 'macros', f'{CELL_NAME}.gds'))
     parser.add_argument('--lef', default=os.path.join(repo_root, 'macros', f'{CELL_NAME}.lef'))
     parser.add_argument('--verilog', default=os.path.join(repo_root, 'src', f'{CELL_NAME}.v'))
     parser.add_argument('--meta-dir', default=os.path.join(repo_root, 'tools', 'out'))
+    parser.add_argument('--meta-prefix', default='source_frames')
     parser.add_argument('--capacity-only', action='store_true')
     args = parser.parse_args()
 
-    layer_info = parse_layer(args.layer)
+    layers_spec = args.layer if args.layer is not None else args.layers
+    layer_infos = parse_layers(layers_spec)
     frame_w, frame_h = parse_res(args.res)
 
     if args.pitch is None:
-        default_pitch_um = layer_info['min_width_um'] + layer_info['min_space_um']
+        default_pitch_um = max(info['min_width_um'] + info['min_space_um'] for info in layer_infos)
         pitch_nm = round_up_grid_nm(default_pitch_um)
     else:
         pitch_nm = round_up_grid_nm(args.pitch)
 
-    min_w_nm = int(round(layer_info['min_width_um'] * 1000.0))
-    min_s_nm = int(round(layer_info['min_space_um'] * 1000.0))
-    if pitch_nm < max(min_w_nm, min_s_nm):
-        raise ValueError(f'Pitch {pitch_nm} nm violates layer min width/spacing ({min_w_nm}/{min_s_nm} nm)')
+    for info in layer_infos:
+        min_w_nm = int(round(info['min_width_um'] * 1000.0))
+        min_s_nm = int(round(info['min_space_um'] * 1000.0))
+        if pitch_nm < max(min_w_nm, min_s_nm):
+            lay_label = info['lef_name']
+            raise ValueError(
+                f'Pitch {pitch_nm} nm violates {lay_label} min width/spacing ({min_w_nm}/{min_s_nm} nm)'
+            )
 
     grid = compute_grid(args.tile, frame_w, frame_h, pitch_nm)
+    n_layers = len(layer_infos)
+    frames_per_layer = grid['n_frames']
+    total_frames = frames_per_layer * n_layers
     duration_s = probe_duration_s(args.video) if os.path.exists(args.video) else VIDEO_DURATION_FALLBACK_S
-    eff_fps = grid['n_frames'] / duration_s
+    eff_fps = total_frames / duration_s
 
-    lay_name = layer_info['lef_name']
-    gds_l, gds_d = layer_info['gds']
+    layer_labels = []
+    for info in layer_infos:
+        lname = info['lef_name']
+        gl, gd = info['gds']
+        layer_labels.append(f'{lname}({gl}/{gd})')
+    layers_desc = ','.join(layer_labels)
     cols = grid['cols']
     rows = grid['rows']
-    n_frames = grid['n_frames']
     art_w_um = grid['art_w_nm'] / 1000.0
     art_h_um = grid['art_h_nm'] / 1000.0
     x_off_um = grid['x_off_nm'] / 1000.0
@@ -505,9 +546,9 @@ def main():
 
     if args.capacity_only:
         print(
-            f'tile={args.tile} layer={lay_name}({gds_l}/{gds_d}) '
+            f'tile={args.tile} layers={layers_desc} n_layers={n_layers} '
             f'pitch={pitch_nm / 1000.0:.3f}um grid={cols}x{rows} '
-            f'frames={n_frames} eff_fps={eff_fps:.3f} '
+            f'frames_per_layer={frames_per_layer} frames={total_frames} eff_fps={eff_fps:.3f} '
             f'art_size={art_w_um:.3f}x{art_h_um:.3f}um '
             f'origin=({x_off_um:.3f},{y_off_um:.3f})um'
         )
@@ -518,38 +559,65 @@ def main():
         sys.exit(1)
 
     raw_frames, total_video_frames, frame_indices = extract_frames(
-        args.video, frame_w, frame_h, grid['n_frames'], args.threshold
+        args.video, frame_w, frame_h, total_frames, args.threshold
     )
 
-    framed_bitmaps = []
-    inner_frames = []
+    layer_rects = []
+    layer_meta = []
+    inner_frames = [None] * total_frames
     total_drc_added = 0
-    for f in raw_frames:
-        fb, fixed_inner, added = fix_frame_diagonals(f, frame_w, frame_h)
-        framed_bitmaps.append(fb)
-        inner_frames.append(fixed_inner)
-        total_drc_added += added
+    total_polygons = 0
 
-    canvas = assemble_grid(framed_bitmaps, grid['cols'], grid['rows'], frame_w, frame_h)
-    rects = bitmap_to_rects(canvas, pitch_nm)
+    for li, info in enumerate(layer_infos):
+        layer_raw = raw_frames[li::n_layers]
+        framed_bitmaps = []
+        layer_drc_added = 0
+        for pos_in_layer, f in enumerate(layer_raw):
+            fb, fixed_inner, added = fix_frame_diagonals(f, frame_w, frame_h)
+            framed_bitmaps.append(fb)
+            inner_frames[pos_in_layer * n_layers + li] = fixed_inner
+            layer_drc_added += added
+
+        canvas = assemble_grid(framed_bitmaps, grid['cols'], grid['rows'], frame_w, frame_h)
+        rects = bitmap_to_rects(canvas, pitch_nm)
+        layer_rects.append((info['gds'], rects))
+        total_drc_added += layer_drc_added
+        total_polygons += len(rects)
+        layer_meta.append({
+            'layer_name': info['lef_name'],
+            'layer': info['gds'][0],
+            'datatype': info['gds'][1],
+            'n_frames': frames_per_layer,
+            'drc_pixels_added': layer_drc_added,
+            'polygon_count': len(rects),
+        })
 
     gds_bytes = write_gds(
         args.gds,
         CELL_NAME,
         grid['art_w_nm'],
         grid['art_h_nm'],
-        layer_info['gds'],
-        rects,
+        layer_rects,
     )
-    write_lef(args.lef, CELL_NAME, grid['art_w_nm'], grid['art_h_nm'], layer_info['lef_name'])
-    write_verilog_blackbox(args.verilog, CELL_NAME)
+    write_lef(
+        args.lef,
+        CELL_NAME,
+        grid['art_w_nm'],
+        grid['art_h_nm'],
+        [info['lef_name'] for info in layer_infos],
+    )
+    if args.verilog:
+        write_verilog_blackbox(args.verilog, CELL_NAME)
 
+    primary = layer_infos[0]
     meta = {
         'cell_name': CELL_NAME,
         'tile': args.tile,
-        'layer_name': layer_info['lef_name'],
-        'layer': layer_info['gds'][0],
-        'datatype': layer_info['gds'][1],
+        'layer_name': primary['lef_name'],
+        'layer': primary['gds'][0],
+        'datatype': primary['gds'][1],
+        'n_layers': n_layers,
+        'layers': layer_meta,
         'pr_boundary_layer': PR_BOUNDARY_LAYER[0],
         'pr_boundary_datatype': PR_BOUNDARY_LAYER[1],
         'frame_w': frame_w,
@@ -557,7 +625,8 @@ def main():
         'pitch_nm': pitch_nm,
         'cols': grid['cols'],
         'rows': grid['rows'],
-        'n_frames': grid['n_frames'],
+        'frames_per_layer': frames_per_layer,
+        'n_frames': total_frames,
         'grid_w_px': grid['grid_w_px'],
         'grid_h_px': grid['grid_h_px'],
         'art_w_nm': grid['art_w_nm'],
@@ -568,18 +637,19 @@ def main():
         'total_video_frames': total_video_frames,
         'eff_fps': eff_fps,
         'drc_pixels_added': total_drc_added,
-        'polygon_count': len(rects),
+        'polygon_count': total_polygons,
         'gds_bytes': gds_bytes,
         'frame_indices': frame_indices,
     }
-    write_source_frames(args.meta_dir, meta, inner_frames)
+    write_source_frames(args.meta_dir, args.meta_prefix, meta, inner_frames)
 
     print(
-        f'Generated {CELL_NAME}: tile={args.tile} layer={lay_name}({gds_l}/{gds_d}) '
-        f'pitch={pitch_nm / 1000.0:.3f}um grid={cols}x{rows} frames={n_frames} '
+        f'Generated {CELL_NAME}: tile={args.tile} layers={layers_desc} '
+        f'pitch={pitch_nm / 1000.0:.3f}um grid={cols}x{rows} '
+        f'frames={total_frames} ({frames_per_layer}/layer) '
         f'eff_fps={eff_fps:.3f} size={art_w_um:.3f}x{art_h_um:.3f}um '
         f'origin=({x_off_um:.3f},{y_off_um:.3f})um '
-        f'drc_fixed_px={total_drc_added} polygons={len(rects)} gds_bytes={gds_bytes}'
+        f'drc_fixed_px={total_drc_added} polygons={total_polygons} gds_bytes={gds_bytes}'
     )
 
 

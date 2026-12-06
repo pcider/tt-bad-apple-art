@@ -11,11 +11,22 @@ import os
 import struct
 import sys
 
-# Default gf180mcuD Metal4 rules from wafer-space/gf180mcu:
+# Default gf180mcuD Metal3/Metal4 rules from wafer-space/gf180mcu:
+#   gf180mcuD/libs.tech/klayout/tech/drc/rule_decks/metal3.drc
 #   gf180mcuD/libs.tech/klayout/tech/drc/rule_decks/metal4.drc
 #   gf180mcuD/libs.tech/klayout/tech/drc/rule_decks/mslot.drc
 #   gf180mcuD/libs.tech/klayout/tech/drc/rule_decks/geom.drc
 LAYER_RULES = {
+    (42, 0): {
+        'name': 'Metal3',
+        'grid_nm': 5,
+        'min_width_nm': 280,
+        'min_space_nm': 280,
+        'wide_thresh_nm': 10000,
+        'wide_space_nm': 300,
+        'min_area_nm2': 144400,
+        'max_unslotted_nm': 30000,
+    },
     (46, 0): {
         'name': 'Metal4',
         'grid_nm': 5,
@@ -97,6 +108,9 @@ def read_gds(path):
 
 
 def parse_layer_arg(spec):
+    spec = spec.strip()
+    if spec == 'Metal3':
+        return (42, 0)
     if spec == 'Metal4':
         return (46, 0)
     if spec == 'Metal5':
@@ -107,11 +121,41 @@ def parse_layer_arg(spec):
     raise ValueError(f'Unsupported layer spec: {spec}')
 
 
-def check_drc(gds_path, cell_name, art_layer, rules):
-    units, cells = read_gds(gds_path)
+def parse_layers_arg(spec):
+    if spec.strip().lower() == 'auto':
+        return None
+    parts = [p.strip() for p in spec.split(',') if p.strip()]
+    if not parts:
+        raise ValueError(f'No layers specified: {spec}')
+    layers = []
+    seen = set()
+    for p in parts:
+        lay = parse_layer_arg(p)
+        if lay not in seen:
+            seen.add(lay)
+            layers.append(lay)
+    return layers
+
+
+def discover_art_layers(cells, cell_name):
+    if cell_name not in cells:
+        raise ValueError(f'Cell {cell_name} not found')
+    layers = []
+    seen = set()
+    for lay, dt, _ in cells[cell_name]:
+        key = (lay, dt)
+        if key != (0, 0) and key not in seen:
+            seen.add(key)
+            layers.append(key)
+    if not layers:
+        raise ValueError(f'No non-PR art layers found in cell {cell_name}')
+    return layers
+
+
+def check_drc_on_cells(units, cells, cell_name, art_layer, rules):
     dbu_nm = int(round(units[1] * 1e9))
     if cell_name not in cells:
-        raise ValueError(f'Cell {cell_name} not found in {gds_path}')
+        raise ValueError(f'Cell {cell_name} not found')
 
     grid_nm = rules['grid_nm']
     min_w = rules['min_width_nm']
@@ -128,6 +172,8 @@ def check_drc(gds_path, cell_name, art_layer, rules):
     rects = []
 
     for lay, dt, pts in cells[cell_name]:
+        if (lay, dt) not in ((0, 0), art_layer):
+            continue
         if len(pts) < 4 or pts[0] != pts[-1]:
             non_ortho_violations += 1
             continue
@@ -364,31 +410,48 @@ def check_drc(gds_path, cell_name, art_layer, rules):
     return results
 
 
+def check_drc(gds_path, cell_name, art_layer, rules):
+    units, cells = read_gds(gds_path)
+    return check_drc_on_cells(units, cells, cell_name, art_layer, rules)
+
+
 def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    parser = argparse.ArgumentParser(description='DRC checker for Bad Apple!! art GDS layer')
+    parser = argparse.ArgumentParser(description='DRC checker for Bad Apple!! art GDS layers')
     parser.add_argument('--gds', default=os.path.join(repo_root, 'macros', 'badapple_art.gds'))
     parser.add_argument('--cell', default='badapple_art')
-    parser.add_argument('--layer', default='Metal4')
+    parser.add_argument('--layers', default='auto', help='Comma-separated art layers (e.g. 46/0,42/0) or auto')
+    parser.add_argument('--layer', default=None, help='Deprecated alias for --layers')
     args = parser.parse_args()
 
-    art_layer = parse_layer_arg(args.layer)
-    rules = LAYER_RULES.get(art_layer, LAYER_RULES[(46, 0)])
-    res = check_drc(args.gds, args.cell, art_layer, rules)
+    units, cells = read_gds(args.gds)
+    layers_spec = args.layer if args.layer is not None else args.layers
+    art_layers = parse_layers_arg(layers_spec)
+    if art_layers is None:
+        art_layers = discover_art_layers(cells, args.cell)
 
-    lay_name = rules['name']
-    poly_n = res['polygons']
-    comp_n = res['components']
-    print(f'DRC ({lay_name} {art_layer[0]}/{art_layer[1]}): polygons={poly_n} components={comp_n}')
-    print(
-        '  offgrid={offgrid} non_ortho={non_ortho} out_of_bounds={out_of_bounds} '
-        'min_width={min_width} min_space={min_space} wide_space={wide_space} '
-        'corner_contacts={corner_contacts} min_area={min_area} '
-        'max_unslotted_width={max_unslotted_width}'.format(**res)
-    )
-    print('  TOTAL_VIOLATIONS={total_violations}'.format(**res))
+    grand_total = 0
+    for art_layer in art_layers:
+        rules = LAYER_RULES.get(art_layer, LAYER_RULES[(46, 0)])
+        res = check_drc_on_cells(units, cells, args.cell, art_layer, rules)
+        grand_total += res['total_violations']
 
-    if res['total_violations'] != 0:
+        lay_name = rules['name']
+        poly_n = res['polygons']
+        comp_n = res['components']
+        print(f'DRC ({lay_name} {art_layer[0]}/{art_layer[1]}): polygons={poly_n} components={comp_n}')
+        print(
+            '  offgrid={offgrid} non_ortho={non_ortho} out_of_bounds={out_of_bounds} '
+            'min_width={min_width} min_space={min_space} wide_space={wide_space} '
+            'corner_contacts={corner_contacts} min_area={min_area} '
+            'max_unslotted_width={max_unslotted_width}'.format(**res)
+        )
+        print('  TOTAL_VIOLATIONS={total_violations}'.format(**res))
+
+    if len(art_layers) > 1:
+        print(f'ALL_LAYERS_TOTAL_VIOLATIONS={grand_total}')
+
+    if grand_total != 0:
         sys.exit(1)
 
 

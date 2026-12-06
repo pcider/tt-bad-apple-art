@@ -90,6 +90,29 @@ def poly_to_rect(pts):
     return x0, y0, x1, y1
 
 
+def get_meta_layers(meta):
+    if 'layers' in meta and meta['layers']:
+        return meta['layers']
+    lay = meta['layer']
+    dt = meta['datatype']
+    name = meta.get('layer_name', f'L{lay}_{dt}')
+    return [{'layer_name': name, 'layer': lay, 'datatype': dt}]
+
+
+def layer_sheet_tag(entry):
+    name = entry.get('layer_name', '')
+    tag_map = {
+        'Metal3': 'm3',
+        'Metal4': 'm4',
+        'Metal5': 'm5',
+    }
+    if name in tag_map:
+        return tag_map[name]
+    lay = entry['layer']
+    dt = entry['datatype']
+    return f'l{lay}_{dt}'
+
+
 def rebuild_frames_from_gds(gds_path, meta):
     units, cells = read_gds(gds_path)
     user_per_dbu, meters_per_dbu = units
@@ -101,7 +124,8 @@ def rebuild_frames_from_gds(gds_path, meta):
     if cell_name not in cells:
         raise ValueError(f'Cell {cell_name} not found in {gds_path}')
 
-    art_layer = (meta['layer'], meta['datatype'])
+    layers_spec = get_meta_layers(meta)
+    layer_keys = [(entry['layer'], entry['datatype']) for entry in layers_spec]
     pr_layer = (meta['pr_boundary_layer'], meta['pr_boundary_datatype'])
     pitch_nm = meta['pitch_nm']
     grid_w = meta['grid_w_px']
@@ -112,8 +136,8 @@ def rebuild_frames_from_gds(gds_path, meta):
     rows = meta['rows']
 
     pr_found = False
-    canvas = [[0] * grid_w for _ in range(grid_h)]
-    art_poly_count = 0
+    canvases = {k: [[0] * grid_w for _ in range(grid_h)] for k in layer_keys}
+    poly_counts = {k: 0 for k in layer_keys}
 
     for lay, dt, pts in cells[cell_name]:
         x0, y0, x1, y1 = poly_to_rect(pts)
@@ -127,13 +151,14 @@ def rebuild_frames_from_gds(gds_path, meta):
                 pr_found = True
             continue
 
-        if (lay, dt) != art_layer:
+        key = (lay, dt)
+        if key not in canvases:
             continue
 
-        art_poly_count += 1
+        poly_counts[key] += 1
         if (x0_nm % pitch_nm != 0 or x1_nm % pitch_nm != 0 or
                 y0_nm % pitch_nm != 0 or y1_nm % pitch_nm != 0):
-            raise ValueError(f'Polygon off pixel grid: {(x0_nm, y0_nm, x1_nm, y1_nm)}')
+            raise ValueError(f'Polygon off pixel grid on {key}: {(x0_nm, y0_nm, x1_nm, y1_nm)}')
 
         px0 = x0_nm // pitch_nm
         px1 = x1_nm // pitch_nm
@@ -141,8 +166,9 @@ def rebuild_frames_from_gds(gds_path, meta):
         gy1 = grid_h - (y0_nm // pitch_nm)
 
         if px0 < 0 or px1 > grid_w or gy0 < 0 or gy1 > grid_h:
-            raise ValueError(f'Polygon out of bounds: px=({px0},{px1}) gy=({gy0},{gy1})')
+            raise ValueError(f'Polygon out of bounds on {key}: px=({px0},{px1}) gy=({gy0},{gy1})')
 
+        canvas = canvases[key]
         for gy in range(gy0, gy1):
             row = canvas[gy]
             for gx in range(px0, px1):
@@ -153,44 +179,65 @@ def rebuild_frames_from_gds(gds_path, meta):
 
     stride_x = frame_w + 3
     stride_y = frame_h + 3
-    frames = []
-    border_errors = 0
-    gutter_errors = 0
+    per_layer_results = []
 
-    for gr in range(rows):
-        oy = gr * stride_y
-        for gc in range(cols):
-            ox = gc * stride_x
-            # Check 1-pixel black outline around each frame
-            for dx in range(frame_w + 2):
-                if canvas[oy][ox + dx] != 1:
-                    border_errors += 1
-                if canvas[oy + frame_h + 1][ox + dx] != 1:
-                    border_errors += 1
-            for dy in range(frame_h + 2):
-                if canvas[oy + dy][ox] != 1:
-                    border_errors += 1
-                if canvas[oy + dy][ox + frame_w + 1] != 1:
-                    border_errors += 1
+    for entry in layers_spec:
+        key = (entry['layer'], entry['datatype'])
+        canvas = canvases[key]
+        layer_frames = []
+        border_errors = 0
+        gutter_errors = 0
 
-            # Check 1-pixel white gutters between frames
-            if gc < cols - 1:
-                gx = ox + frame_w + 2
-                for dy in range(frame_h + 2):
-                    if canvas[oy + dy][gx] != 0:
-                        gutter_errors += 1
-            if gr < rows - 1:
-                gy = oy + frame_h + 2
+        for gr in range(rows):
+            oy = gr * stride_y
+            for gc in range(cols):
+                ox = gc * stride_x
+                # Check 1-pixel black outline around each frame
                 for dx in range(frame_w + 2):
-                    if canvas[gy][ox + dx] != 0:
-                        gutter_errors += 1
+                    if canvas[oy][ox + dx] != 1:
+                        border_errors += 1
+                    if canvas[oy + frame_h + 1][ox + dx] != 1:
+                        border_errors += 1
+                for dy in range(frame_h + 2):
+                    if canvas[oy + dy][ox] != 1:
+                        border_errors += 1
+                    if canvas[oy + dy][ox + frame_w + 1] != 1:
+                        border_errors += 1
 
-            inner = []
-            for y in range(frame_h):
-                inner.append(canvas[oy + 1 + y][ox + 1:ox + 1 + frame_w])
-            frames.append(inner)
+                # Check 1-pixel white gutters between frames
+                if gc < cols - 1:
+                    gx = ox + frame_w + 2
+                    for dy in range(frame_h + 2):
+                        if canvas[oy + dy][gx] != 0:
+                            gutter_errors += 1
+                if gr < rows - 1:
+                    gy = oy + frame_h + 2
+                    for dx in range(frame_w + 2):
+                        if canvas[gy][ox + dx] != 0:
+                            gutter_errors += 1
 
-    return frames, art_poly_count, border_errors, gutter_errors, user_per_dbu
+                inner = []
+                for y in range(frame_h):
+                    inner.append(canvas[oy + 1 + y][ox + 1:ox + 1 + frame_w])
+                layer_frames.append(inner)
+
+        per_layer_results.append({
+            'entry': entry,
+            'frames': layer_frames,
+            'polygons': poly_counts[key],
+            'border_errors': border_errors,
+            'gutter_errors': gutter_errors,
+        })
+
+    # Re-interleave per-layer frames back into chronological order.
+    frames_per_layer = cols * rows
+    n_layers = len(per_layer_results)
+    interleaved = []
+    for pos in range(frames_per_layer):
+        for li in range(n_layers):
+            interleaved.append(per_layer_results[li]['frames'][pos])
+
+    return interleaved, per_layer_results, user_per_dbu
 
 
 def load_source_frames(bin_path, n_frames, frame_w, frame_h):
@@ -318,6 +365,7 @@ def main():
     parser.add_argument('--meta', default=os.path.join(repo_root, 'tools', 'out', 'source_frames.json'))
     parser.add_argument('--source-bin', default=os.path.join(repo_root, 'tools', 'out', 'source_frames.bin'))
     parser.add_argument('--contact-sheet', default=os.path.join(repo_root, 'tools', 'out', 'contact_sheet.png'))
+    parser.add_argument('--per-layer-sheets', action='store_true', help='Also write per-layer contact sheets (default on when >1 layer)')
     parser.add_argument('--gif', default=os.path.join(repo_root, 'tools', 'out', 'badapple_from_gds.gif'))
     parser.add_argument('--fps', type=int, default=10)
     args = parser.parse_args()
@@ -325,15 +373,18 @@ def main():
     with open(args.meta, 'r') as f:
         meta = json.load(f)
 
-    gds_frames, poly_count, border_errors, gutter_errors, user_per_dbu = rebuild_frames_from_gds(args.gds, meta)
+    gds_frames, per_layer_results, user_per_dbu = rebuild_frames_from_gds(args.gds, meta)
     src_frames = load_source_frames(args.source_bin, meta['n_frames'], meta['frame_w'], meta['frame_h'])
 
     if len(gds_frames) != len(src_frames):
         raise RuntimeError(f'Frame count mismatch: gds={len(gds_frames)} src={len(src_frames)}')
 
+    n_layers = len(per_layer_results)
+    layer_mismatches = [0] * n_layers
     mismatches = 0
     total_pixels = meta['n_frames'] * meta['frame_w'] * meta['frame_h']
     for idx in range(meta['n_frames']):
+        li = idx % n_layers
         gf = gds_frames[idx]
         sf = src_frames[idx]
         for y in range(meta['frame_h']):
@@ -342,18 +393,48 @@ def main():
             for x in range(meta['frame_w']):
                 if gr[x] != sr[x]:
                     mismatches += 1
+                    layer_mismatches[li] += 1
 
     write_contact_sheet(args.contact_sheet, gds_frames, meta['frame_w'], meta['frame_h'])
     write_gif_ffmpeg(args.gif, gds_frames, meta['frame_w'], meta['frame_h'], fps=args.fps)
 
+    written_paths = [args.contact_sheet, args.gif]
+    if args.per_layer_sheets or n_layers > 1:
+        sheet_dir = os.path.dirname(os.path.abspath(args.contact_sheet))
+        for res in per_layer_results:
+            tag = layer_sheet_tag(res['entry'])
+            layer_sheet_path = os.path.join(sheet_dir, f'contact_sheet_{tag}.png')
+            write_contact_sheet(layer_sheet_path, res['frames'], meta['frame_w'], meta['frame_h'], max_frames=48)
+            written_paths.append(layer_sheet_path)
+
+    total_polys = sum(r['polygons'] for r in per_layer_results)
+    total_border_err = sum(r['border_errors'] for r in per_layer_results)
+    total_gutter_err = sum(r['gutter_errors'] for r in per_layer_results)
+
+    for li, res in enumerate(per_layer_results):
+        entry = res['entry']
+        lname = entry.get('layer_name', 'Layer')
+        gl = entry['layer']
+        gd = entry['datatype']
+        lframes = len(res['frames'])
+        lpolys = res['polygons']
+        lberr = res['border_errors']
+        lgerr = res['gutter_errors']
+        lmis = layer_mismatches[li]
+        print(
+            f'LAYER {lname}({gl}/{gd}): frames={lframes} polygons={lpolys} '
+            f'mismatches={lmis} border_errors={lberr} gutter_errors={lgerr}'
+        )
+
     print(
-        f'ROUNDTRIP: frames={len(gds_frames)} pixels={total_pixels} polygons={poly_count} '
-        f'mismatches={mismatches} border_errors={border_errors} gutter_errors={gutter_errors} '
+        f'ROUNDTRIP: layers={n_layers} frames={len(gds_frames)} pixels={total_pixels} '
+        f'polygons={total_polys} mismatches={mismatches} '
+        f'border_errors={total_border_err} gutter_errors={total_gutter_err} '
         f'dbu_um={user_per_dbu:.6f}'
     )
-    print(f'Wrote {args.contact_sheet} and {args.gif}')
+    print('Wrote ' + ', '.join(written_paths))
 
-    if mismatches != 0 or border_errors != 0 or gutter_errors != 0:
+    if mismatches != 0 or total_border_err != 0 or total_gutter_err != 0:
         sys.exit(1)
 
 

@@ -28,13 +28,17 @@ Piezo speaker (or a small speaker with a series capacitor) connected across `uo[
 
 ## Art
 
-On top of the song player logic, the macro `badapple_art` draws a grid of 160 evenly spaced frames from the *Bad Apple!!* shadow-art video on `Metal4` (GDS layer `46/0`, pixel pitch `0.56 um`, resolution `32x24` pixels per frame). `Metal5` (`81/0`) is reserved by Tiny Tapeout for the chip-level power grid and forbidden in `gf180mcuD` user projects, so the art uses `Metal4` with a `CLASS COVER` LEF macro obstructing only `Metal4` and vertical `Metal4` power stripes shifted to the left and right tile margins. Standard cells and `Metal1` through `Metal3` signal routing underneath remain unaffected.
+On top of the song player logic, the macro `badapple_art` draws a grid of 160 evenly spaced frames from the *Bad Apple!!* shadow-art video on `Metal4` (GDS layer `46/0`, pixel pitch `0.56 um`, resolution `32x24` pixels per frame). `Metal5` (`81/0`) is reserved by Tiny Tapeout for the chip-level power grid and forbidden in `gf180mcuD` user projects, so the default commit-ready macro uses `Metal4` only with a `CLASS COVER` LEF macro obstructing only `Metal4` and vertical `Metal4` power stripes shifted to the left and right tile margins. Standard cells and `Metal1` through `Metal3` signal routing underneath remain unaffected.
+
+An optional 2-layer variant (`macros/badapple_art_m3m4.gds` and `macros/badapple_art_m3m4.lef`) doubles capacity to 320 frames on a `1x1` tile by adding `Metal3` (`42/0`, same `0.28 um` width/space rules as `Metal4`). Frames are interleaved across layers in time order (`Metal4` holds even frames 0, 2, 4, ...; `Metal3` holds odd frames 1, 3, 5, ...) on the same `16x10` grid, so each layer alone is still a full-length flipbook at half rate. Note that obstructing both `Metal3` and `Metal4` above the logic leaves the router only `Metal1` and `Metal2` under the art area, which may not route cleanly; because of that routing risk, the default configuration stays on the `Metal4`-only macro.
+
+To switch to the `Metal3`+`Metal4` variant in `src/config.json`, change `MACROS.badapple_art.gds` and `lef` to point at `dir::../macros/badapple_art_m3m4.gds` and `dir::../macros/badapple_art_m3m4.lef` (same cell name `badapple_art`, placement, and blackbox `src/badapple_art.v`). To regenerate it, run `python3 tools/gen_art.py --layers 46/0,42/0 --gds macros/badapple_art_m3m4.gds --lef macros/badapple_art_m3m4.lef --meta-prefix source_frames_m3m4`.
 
 ### How to view
 
-- Open the hardened tile GDS (or `macros/badapple_art.gds`) in KLayout or the Tiny Tapeout 3D GDS viewer and inspect layer `Metal4` (`46/0`).
+- Open the hardened tile GDS (or `macros/badapple_art.gds` / `macros/badapple_art_m3m4.gds`) in KLayout or the Tiny Tapeout 3D GDS viewer and inspect layer `Metal4` (`46/0`), plus `Metal3` (`42/0`) for the 2-layer variant.
 - Frames are arranged in row-major order (frame 0 at top-left, 16 columns by 10 rows). Each `32x24` frame is bordered by a 1-pixel metal outline and separated from neighbors by a 1-pixel empty gutter, so you can crop frame by frame and play them back.
-- To reconstruct the animation directly from the GDS locally, run `tools/play_gds.py`, which reads `macros/badapple_art.gds`, verifies a pixel-exact match against the source frames, and writes `tools/out/contact_sheet.png` and `tools/out/badapple_from_gds.gif`.
+- To reconstruct the animation directly from the GDS locally, run `tools/play_gds.py` (pass `--gds macros/badapple_art_m3m4.gds --meta tools/out/source_frames_m3m4.json --source-bin tools/out/source_frames_m3m4.bin` for the 2-layer variant), which verifies a pixel-exact match against the source frames and writes contact sheet PNGs (including per-layer `contact_sheet_m4.png` and `contact_sheet_m3.png`) and a GIF.
 
 ### Credits
 
