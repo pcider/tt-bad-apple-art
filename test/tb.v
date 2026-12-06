@@ -27,8 +27,7 @@ module tb ();
   wire VGND = 1'b0;
 `endif
 
-  // Replace tt_um_pcider_bad_apple with your module name:
-  tt_um_pcider_bad_apple user_project (
+  tt_um_pcider_bad_apple_av user_project (
 
       // Include power ports for the Gate Level test:
 `ifdef GL_TEST
@@ -47,3 +46,5 @@ module tb ();
   );
 
 endmodule
+
+`default_nettype wire

@@ -9,19 +9,63 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This is a Verilog port of [shadow1229's TT03 Bad Apple player](https://github.com/shadow1229/tt03-bad-apple), which plays *Bad Apple!!* on a piezo speaker.
+This project plays the full 219-second *Bad Apple!!* chiptune melody alongside synchronized 640x480 @ 60 Hz VGA silhouette video, stored entirely in GF180 standard-cell logic gates on a 1x2 Tiny Tapeout tile with zero external memory.
 
-- The song is split into 153 phrases of at most eight repeated notes; ids below 16 are whole-note phrases (4th/8th notes), the rest are half-note phrases (8th/16th/triplet notes), with phrase 23 holding the triplets.
-- A 5-bit phrase id selects a 32-bit packed array of eight 4-bit frequency ids, an 8-bit note-length array and a 3-bit note count (`phrase_db.v` / `phrase_db_2.v`).
-- Each 4-bit frequency id indexes a small frequency table (`freq_db.v` / `freq_db_2.v`); `is_highkey` selects the transposed table late in the song.
-- A 2-bit counter reads the phrase id, phrase data, note ids, then note frequency and length, driving a programmable divider that toggles the speaker.
+- **Single-clock architecture (25.175 MHz)**: A modulo-2098 counter generates a single-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error) with no derived clocks.
+- **Song engine (`player.v`, `phrase*_db.v`, `freq_db*.v`)**: A clock-enabled port of `shadow1229/tt03-bad-apple` that stores 153 repeated 8-note phrases and a frequency divider table in combinational ROMs, driving a 1-bit square wave differentially on `uio[7]` and `uio[6]`.
+- **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
+  - Uses **Strategy 5** (half-resolution keyframes + registered row buffers + symmetric 4-neighbor Scale2x/EPX corner rounding).
+  - Stores **204 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.931 fps`), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
+  - The keyframe counter advances strictly on the 12 kHz song enable (`12,886` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
+  - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and Scale2x reads purely from flip-flops.
 
-The original design is Apache-2.0 licensed; see https://github.com/shadow1229/tt03-bad-apple for the sources and full description.
+## Pinout
+
+| Pin | Direction | Function |
+|---|---|---|
+| `ui[0]` | Input | `pause` (1 freezes song and video together; VGA sync keeps running) |
+| `ui[7:1]` | Input | Unused |
+| `uo[0]` | Output | Tiny VGA `R1` |
+| `uo[1]` | Output | Tiny VGA `G1` |
+| `uo[2]` | Output | Tiny VGA `B1` |
+| `uo[3]` | Output | Tiny VGA `VSYNC` (active low) |
+| `uo[4]` | Output | Tiny VGA `R0` |
+| `uo[5]` | Output | Tiny VGA `G0` |
+| `uo[6]` | Output | Tiny VGA `B0` |
+| `uo[7]` | Output | Tiny VGA `HSYNC` (active low) |
+| `uio[7]` | Output | 1-bit audio square wave (`audio +`, TT Audio PMOD) |
+| `uio[6]` | Output | Inverted 1-bit audio (`audio -`, differential piezo/speaker) |
+| `uio[5:0]` | Input (Hi-Z) | Unused (`uio_oe = 8'b1100_0000`) |
+
+All six colour bits (`R1, G1, B1, R0, G0, B0`) are driven identically to produce high-contrast black-and-white silhouettes.
 
 ## How to test
 
-Apply a 12 kHz clock to `clk` (the Tiny Tapeout demo board can generate it) and release `rst_n`. Connect a piezo speaker across `uo[0]` (speaker +) and `uo[1]` (speaker -); the design starts playing after the initial silent phrase. The outputs are complementary, so `uo[1]` is always the inverse of `uo[0]`.
+1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
+2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
+3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, and release `rst_n`.
+4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; pulse `rst_n` low to restart from the beginning.
 
 ## External hardware
 
-Piezo speaker (or a small speaker with a series capacitor) connected across `uo[0]` and `uo[1]`.
+- [Tiny VGA PMOD](https://github.com/mole99/tiny-vga) on `uo[7:0]`
+- [Tiny Tapeout Audio PMOD](https://github.com/MichaelBell/tt-audio-pmod) on `uio[7]` (or a piezo transducer across `uio[7]` and `uio[6]`)
+
+## Generator knobs (`tools/gen_video_rom.py`)
+
+`src/video_rom.v` and `tools/video_params.json` are generated from the 80x60 1-bit source frames by `tools/gen_video_rom.py`:
+
+- `--size <10..100>`: Single scaling knob (default `100` = 204 keyframes, ~67.1% of the 1x2 core). Step down to `--size 90` (184 kf, ~64% core), `--size 80` (163 kf, ~61% core), or `--size 70` (143 kf, ~58% core) if CI placement or routing hits congestion.
+- `--strategy <5|3b>`: Encoding strategy (`5` = half-res Boolean ROM + Scale2x, default; `3b` = polarity-aware 8-band contour with K=4 temporal interpolation).
+- `--res <WxH>`: Effective resolution (`32x24` default, `40x30`, `48x36`, `64x48`).
+- `--keyframes <N>` or `--fps <F>`: Override keyframe count directly.
+- `--select <consensus|midpoint>`: Window majority-vote consensus (default) or midpoint snapshot per keyframe.
+
+If Global Placement fails with `GPL-0302` in CI, raise `PL_TARGET_DENSITY_PCT` slightly (up to `80`) or step `--size` down to `90`. If Detailed Routing fails due to congestion, step `--size` down (`90` -> `80`) first and lower `PL_TARGET_DENSITY_PCT` to `70-72`.
+
+## Credits
+
+- **Song player**: Adapted from [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple) (Apache-2.0).
+- **Source frame data**: 80x60 1-bit Bad Apple frames from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player) (Apache-2.0); kept out of git (only the synthesized Boolean ROM is committed).
+- **Prior art**: Inspired by [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple) (pure-gate Bad Apple video on Tiny Tapeout).
+- **Original work**: *Bad Apple!!* shadow-art PV by Anira; song by Alstroemeria Records feat. nomico, arranged from the original composition by ZUN / Team Shanghai Alice.

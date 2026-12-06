@@ -16,3 +16,6 @@ compare.log
 stat.txt
 *.vvp
 yosys.log
+.scratch/
+test/*.fst
+__pycache__/
