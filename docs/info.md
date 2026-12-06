@@ -34,6 +34,8 @@ An optional 2-layer variant (`macros/badapple_art_m3m4.gds` and `macros/badapple
 
 To switch to the `Metal3`+`Metal4` variant in `src/config.json`, change `MACROS.badapple_art.gds` and `lef` to point at `dir::../macros/badapple_art_m3m4.gds` and `dir::../macros/badapple_art_m3m4.lef` (same cell name `badapple_art`, placement, and blackbox `src/badapple_art.v`). To regenerate it, run `python3 tools/gen_art.py --layers 46/0,42/0 --gds macros/badapple_art_m3m4.gds --lef macros/badapple_art_m3m4.lef --meta-prefix source_frames_m3m4`.
 
+**Tested result (local Tiny Tapeout GF build, LibreLane 3.0.14):** the Metal4-only macro routes cleanly under the art (0 routing/DRC/LVS/antenna errors, all 13 precheck checks pass, no non-art Metal4 inside the art area). The `Metal3`+`Metal4` variant does not: with only `Metal1`/`Metal2` left under the art, detailed routing stalls (10,452 -> 8,260 -> 7,537 violations over the first three passes). Use the Metal4-only macro for submission.
+
 ### How to view
 
 - Open the hardened tile GDS (or `macros/badapple_art.gds` / `macros/badapple_art_m3m4.gds`) in KLayout or the Tiny Tapeout 3D GDS viewer and inspect layer `Metal4` (`46/0`), plus `Metal3` (`42/0`) for the 2-layer variant.
