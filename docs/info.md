@@ -15,7 +15,7 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 - **Song engine (`player.v`, `phrase*_db.v`, `freq_db*.v`)**: A clock-enabled port of `shadow1229/tt03-bad-apple` that stores 153 repeated 8-note phrases and a frequency divider table in combinational ROMs, driving a 1-bit square wave differentially on `uio[7]` and `uio[6]`.
 - **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
   - Uses **Strategy 5** (half-resolution keyframes + registered row buffers + symmetric 4-neighbor Scale2x/EPX corner rounding).
-  - Stores **204 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.931 fps`), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
+  - Stores **106 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.484 fps`), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
   - The keyframe counter advances strictly on the 12 kHz song enable (`12,886` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
   - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and Scale2x reads purely from flip-flops.
 
@@ -55,13 +55,13 @@ All six colour bits (`R1, G1, B1, R0, G0, B0`) are driven identically to produce
 
 `src/video_rom.v` and `tools/video_params.json` are generated from the 80x60 1-bit source frames by `tools/gen_video_rom.py`:
 
-- `--size <10..100>`: Single scaling knob (default `100` = 204 keyframes, ~67.1% of the 1x2 core). Step down to `--size 90` (184 kf, ~64% core), `--size 80` (163 kf, ~61% core), or `--size 70` (143 kf, ~58% core) if CI placement or routing hits congestion.
+- `--size <10..100>`: Single scaling knob: the percentage of the full 204-keyframe ROM to keep. The committed design uses `--size 52` (106 keyframes, 83.9% time-averaged accuracy). Hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14): sizes 80 to 100 fail detailed placement (the resizer adds 1,000+ buffers to the ROM's high-fanout nets), size 60 places but does not converge in detailed routing, sizes 45 and 52 pass with 0 routing/DRC/LVS/antenna errors (52: 66.7% of the 1x2 tile).
 - `--strategy <5|3b>`: Encoding strategy (`5` = half-res Boolean ROM + Scale2x, default; `3b` = polarity-aware 8-band contour with K=4 temporal interpolation).
 - `--res <WxH>`: Effective resolution (`32x24` default, `40x30`, `48x36`, `64x48`).
 - `--keyframes <N>` or `--fps <F>`: Override keyframe count directly.
 - `--select <consensus|midpoint>`: Window majority-vote consensus (default) or midpoint snapshot per keyframe.
 
-If Global Placement fails with `GPL-0302` in CI, raise `PL_TARGET_DENSITY_PCT` slightly (up to `80`) or step `--size` down to `90`. If Detailed Routing fails due to congestion, step `--size` down (`90` -> `80`) first and lower `PL_TARGET_DENSITY_PCT` to `70-72`.
+Timing at 25.175 MHz: +13.6 ns setup slack at the typical corner (25 C, 3.3 V) and no violations; the slow corner (125 C, 3.0 V) misses by about 12 ns, so a hot chip would need a clock of about 19 MHz. If CI routing ever fails, step `--size` down to `45` (92 keyframes, also verified).
 
 ## Credits
 

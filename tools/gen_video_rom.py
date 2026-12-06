@@ -16,7 +16,7 @@ BYTES_PER_FRAME = (SRC_W * SRC_H) // 8
 VGA_W = 640
 VGA_H = 480
 
-# Default 1x2 target at SIZE=100: Strategy 5, 32x24 effective (16x12 coarse), 204 keyframes
+# Full ROM at SIZE=100: Strategy 5, 32x24 effective (16x12 coarse), 204 keyframes; default SIZE=52 (106) is what routes
 BASE_KEYFRAMES_BY_RES = {
     (24, 18): 320,
     (32, 24): 204,
@@ -502,7 +502,7 @@ def parse_args(argv):
                    help='Explicit keyframe count (overrides --size and --fps)')
     p.add_argument('--fps', type=float, default=0.0,
                    help='Target keyframe fps over 219.07s (overrides --size)')
-    p.add_argument('--size', type=int, default=100,
+    p.add_argument('--size', type=int, default=52,
                    help='Single SIZE knob (10..100) to scale ROM size down cleanly')
     p.add_argument('--select', choices=['consensus', 'midpoint'], default='consensus',
                    help='Keyframe selection mode for Strategy 5')
