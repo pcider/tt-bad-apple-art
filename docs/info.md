@@ -38,7 +38,7 @@ To switch to the `Metal3`+`Metal4` variant in `src/config.json`, change `MACROS.
 
 - Open the hardened tile GDS (or `macros/badapple_art.gds` / `macros/badapple_art_m3m4.gds`) in KLayout or the Tiny Tapeout 3D GDS viewer and inspect layer `Metal4` (`46/0`), plus `Metal3` (`42/0`) for the 2-layer variant.
 - Frames are arranged in row-major order (frame 0 at top-left, 16 columns by 10 rows). Each `32x24` frame is bordered by a 1-pixel metal outline and separated from neighbors by a 1-pixel empty gutter, so you can crop frame by frame and play them back.
-- To reconstruct the animation directly from the GDS locally, run `tools/play_gds.py` (pass `--gds macros/badapple_art_m3m4.gds --meta tools/out/source_frames_m3m4.json --source-bin tools/out/source_frames_m3m4.bin` for the 2-layer variant), which verifies a pixel-exact match against the source frames and writes contact sheet PNGs (including per-layer `contact_sheet_m4.png` and `contact_sheet_m3.png`) and a GIF.
+- To see the art without a layout viewer, run `python3 tools/play_gds.py` (no packages needed, ffmpeg for the GIF). It rebuilds every frame from `macros/badapple_art.gds` using the grid layout in `macros/badapple_art.json` and writes `tools/out/contact_sheet.png` (all frames in the tile grid) and `tools/out/badapple_from_gds.gif` (the flipbook, `--fps` to change speed). Add `--gds macros/badapple_art_m3m4.gds` for the 2-layer variant (also writes per-layer `contact_sheet_m4.png` and `contact_sheet_m3.png`). If `tools/gen_art.py` has been run, it also checks every pixel against the source frames.
 
 ### Credits
 

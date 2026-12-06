@@ -362,22 +362,36 @@ def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     parser = argparse.ArgumentParser(description='Verify GDS art round-trip and export PNG contact sheet and GIF')
     parser.add_argument('--gds', default=os.path.join(repo_root, 'macros', 'badapple_art.gds'))
-    parser.add_argument('--meta', default=os.path.join(repo_root, 'tools', 'out', 'source_frames.json'))
-    parser.add_argument('--source-bin', default=os.path.join(repo_root, 'tools', 'out', 'source_frames.bin'))
-    parser.add_argument('--contact-sheet', default=os.path.join(repo_root, 'tools', 'out', 'contact_sheet.png'))
+    parser.add_argument('--meta', default=None, help='Grid metadata (default: the .json next to the GDS)')
+    parser.add_argument('--source-bin', default=None, help='Source frames from gen_art.py; if missing, render only')
+    parser.add_argument('--contact-sheet', default=None)
     parser.add_argument('--per-layer-sheets', action='store_true', help='Also write per-layer contact sheets (default on when >1 layer)')
-    parser.add_argument('--gif', default=os.path.join(repo_root, 'tools', 'out', 'badapple_from_gds.gif'))
+    parser.add_argument('--gif', default=None)
     parser.add_argument('--fps', type=int, default=10)
     args = parser.parse_args()
+
+    stem = os.path.splitext(os.path.abspath(args.gds))[0]
+    suffix = os.path.basename(stem)[len('badapple_art'):]
+    out_dir = os.path.join(repo_root, 'tools', 'out')
+    args.meta = args.meta or stem + '.json'
+    args.source_bin = args.source_bin or os.path.join(out_dir, f'source_frames{suffix}.bin')
+    args.contact_sheet = args.contact_sheet or os.path.join(out_dir, f'contact_sheet{suffix}.png')
+    args.gif = args.gif or os.path.join(out_dir, f'badapple_from_gds{suffix}.gif')
+    os.makedirs(os.path.dirname(os.path.abspath(args.contact_sheet)), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(args.gif)), exist_ok=True)
 
     with open(args.meta, 'r') as f:
         meta = json.load(f)
 
     gds_frames, per_layer_results, user_per_dbu = rebuild_frames_from_gds(args.gds, meta)
-    src_frames = load_source_frames(args.source_bin, meta['n_frames'], meta['frame_w'], meta['frame_h'])
-
-    if len(gds_frames) != len(src_frames):
-        raise RuntimeError(f'Frame count mismatch: gds={len(gds_frames)} src={len(src_frames)}')
+    compare = os.path.exists(args.source_bin)
+    if compare:
+        src_frames = load_source_frames(args.source_bin, meta['n_frames'], meta['frame_w'], meta['frame_h'])
+        if len(gds_frames) != len(src_frames):
+            raise RuntimeError(f'Frame count mismatch: gds={len(gds_frames)} src={len(src_frames)}')
+    else:
+        src_frames = gds_frames
+        print(f'No source frames at {args.source_bin}: render only (run tools/gen_art.py to compare)')
 
     n_layers = len(per_layer_results)
     layer_mismatches = [0] * n_layers
@@ -427,7 +441,7 @@ def main():
         )
 
     print(
-        f'ROUNDTRIP: layers={n_layers} frames={len(gds_frames)} pixels={total_pixels} '
+        ('ROUNDTRIP' if compare else 'RENDER') + f': layers={n_layers} frames={len(gds_frames)} pixels={total_pixels} '
         f'polygons={total_polys} mismatches={mismatches} '
         f'border_errors={total_border_err} gutter_errors={total_gutter_err} '
         f'dbu_um={user_per_dbu:.6f}'
