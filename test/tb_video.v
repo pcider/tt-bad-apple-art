@@ -3,11 +3,11 @@
 
 // Fast video verification testbench:
 // Uses SONG_DIV_MAX=0 (1 clock = 1 song tick at 12 kHz) to advance quickly
-// through the 219 s song time base to four iconic moments, asserts pause
+// through the 219 s song time base to seven moments, asserts pause
 // (ui_in[0]=1) to freeze song + video, waits for vertical blanking so the
 // frame latches tear-free, and dumps each 640x480 active frame from uo_out
 // to raw binary files in test/out/ for PNG conversion and pixel-exact
-// comparison against tools/gen_video_rom.py.
+// comparison against the transform reference in tools/gen_transform.py.
 module tb_video;
 
   reg clk = 1'b0;
@@ -116,7 +116,7 @@ module tb_video;
     repeat (10) @(posedge clk);
     rst_n = 1'b1;
 
-    // Capture 6 song times (covering both inside and outside clip windows)
+    // Capture 7 song times (all four frames of a temporal WHT group appear)
     // across smooth (even + odd parity) and hard modes
     advance_song_ticks(168000);
     capture_frame("test/out/frame_014s.raw",      1'b0, 1'b0);
@@ -147,6 +147,11 @@ module tb_video;
     capture_frame("test/out/frame_121s.raw",      1'b0, 1'b0);
     capture_frame("test/out/frame_121s_odd.raw",  1'b0, 1'b1);
     capture_frame("test/out/frame_121s_hard.raw", 1'b1, 1'b0);
+
+    advance_song_ticks(1505000);
+    capture_frame("test/out/frame_125s.raw",      1'b0, 1'b0);
+    capture_frame("test/out/frame_125s_odd.raw",  1'b0, 1'b1);
+    capture_frame("test/out/frame_125s_hard.raw", 1'b1, 1'b0);
 
     $display("TB_VIDEO: rgb_err=%0d", rgb_err);
     if (rgb_err == 0)
