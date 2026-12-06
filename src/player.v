@@ -32,6 +32,7 @@ module shadow1229_player(
   reg [7:0] counter;
   assign io_out[0] = speaker;
   assign io_out[1] = ~speaker;
+  assign io_out[7:2] = 6'b0;
 
   // simple ripple clock divider
   parameter HIGHKEY_COUNT=129;
