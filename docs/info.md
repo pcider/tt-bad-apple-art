@@ -25,3 +25,19 @@ Apply a 12 kHz clock to `clk` (the Tiny Tapeout demo board can generate it) and 
 ## External hardware
 
 Piezo speaker (or a small speaker with a series capacitor) connected across `uo[0]` and `uo[1]`.
+
+## Art
+
+On top of the song player logic, the macro `badapple_art` draws a grid of 160 evenly spaced frames from the *Bad Apple!!* shadow-art video on `Metal4` (GDS layer `46/0`, pixel pitch `0.56 um`, resolution `32x24` pixels per frame). `Metal5` (`81/0`) is reserved by Tiny Tapeout for the chip-level power grid and forbidden in `gf180mcuD` user projects, so the art uses `Metal4` with a `CLASS COVER` LEF macro obstructing only `Metal4` and vertical `Metal4` power stripes shifted to the left and right tile margins. Standard cells and `Metal1` through `Metal3` signal routing underneath remain unaffected.
+
+### How to view
+
+- Open the hardened tile GDS (or `macros/badapple_art.gds`) in KLayout or the Tiny Tapeout 3D GDS viewer and inspect layer `Metal4` (`46/0`).
+- Frames are arranged in row-major order (frame 0 at top-left, 16 columns by 10 rows). Each `32x24` frame is bordered by a 1-pixel metal outline and separated from neighbors by a 1-pixel empty gutter, so you can crop frame by frame and play them back.
+- To reconstruct the animation directly from the GDS locally, run `tools/play_gds.py`, which reads `macros/badapple_art.gds`, verifies a pixel-exact match against the source frames, and writes `tools/out/contact_sheet.png` and `tools/out/badapple_from_gds.gif`.
+
+### Credits
+
+- *Bad Apple!!* shadow-art PV by Anira.
+- *Bad Apple!!* feat. nomico by Alstroemeria Records (original composition by ZUN / Team Shanghai Alice).
+- The silicon art frames are a non-commercial fan-art homage and are not affiliated with or endorsed by the rights holders.

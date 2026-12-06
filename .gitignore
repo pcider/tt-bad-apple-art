@@ -16,3 +16,6 @@ compare.log
 stat.txt
 *.vvp
 yosys.log
+.ref/
+tools/media/
+tools/out/

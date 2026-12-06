@@ -37,4 +37,6 @@ module tt_um_pcider_bad_apple (
   // List all unused inputs to prevent warnings
   wire _unused = &{ena, ui_in, uio_in, 1'b0};
 
+  (* keep *) badapple_art u_art ();
+
 endmodule
