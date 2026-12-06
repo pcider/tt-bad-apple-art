@@ -20,9 +20,6 @@ def check_frames(frame_specs):
     with open(params_path, 'r') as f:
         params = json.load(f)
 
-    ticks_per_kf = params['ticks_per_kf']
-    n_kf = params['keyframes']
-
     total_mismatches = 0
     total_rgb_err = 0
     total_pixels = 0
@@ -37,7 +34,7 @@ def check_frames(frame_specs):
             raise ValueError('unexpected rgb24 size for %s: %d' % (path, len(raw)))
 
         song_ticks = int(sec * F_CLK // SONG_DIV)
-        kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
+        kf_idx = gen_video_rom.kf_index_at_ticks(params, song_ticks)
         ref_pair = [
             gen_video_rom.render_vga_frame_from_params(params, kf_idx, hard_edges=False, frame_odd=0),
             gen_video_rom.render_vga_frame_from_params(params, kf_idx, hard_edges=False, frame_odd=1),

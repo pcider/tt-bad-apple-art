@@ -116,7 +116,8 @@ module tb_video;
     repeat (10) @(posedge clk);
     rst_n = 1'b1;
 
-    // Capture 4 iconic song times across smooth (even + odd parity) and hard modes
+    // Capture 6 song times (covering both inside and outside clip windows)
+    // across smooth (even + odd parity) and hard modes
     advance_song_ticks(168000);
     capture_frame("test/out/frame_014s.raw",      1'b0, 1'b0);
     capture_frame("test/out/frame_014s_odd.raw",  1'b0, 1'b1);
@@ -127,10 +128,20 @@ module tb_video;
     capture_frame("test/out/frame_029s_odd.raw",  1'b0, 1'b1);
     capture_frame("test/out/frame_029s_hard.raw", 1'b1, 1'b0);
 
+    advance_song_ticks(672000);
+    capture_frame("test/out/frame_056s.raw",      1'b0, 1'b0);
+    capture_frame("test/out/frame_056s_odd.raw",  1'b0, 1'b1);
+    capture_frame("test/out/frame_056s_hard.raw", 1'b1, 1'b0);
+
     advance_song_ticks(720000);
     capture_frame("test/out/frame_060s.raw",      1'b0, 1'b0);
     capture_frame("test/out/frame_060s_odd.raw",  1'b0, 1'b1);
     capture_frame("test/out/frame_060s_hard.raw", 1'b1, 1'b0);
+
+    advance_song_ticks(780000);
+    capture_frame("test/out/frame_065s.raw",      1'b0, 1'b0);
+    capture_frame("test/out/frame_065s_odd.raw",  1'b0, 1'b1);
+    capture_frame("test/out/frame_065s_hard.raw", 1'b1, 1'b0);
 
     advance_song_ticks(1452000);
     capture_frame("test/out/frame_121s.raw",      1'b0, 1'b0);

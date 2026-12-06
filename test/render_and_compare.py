@@ -37,13 +37,12 @@ def main():
     with open(params_path, 'r') as f:
         params = json.load(f)
 
-    ticks_per_kf = params['ticks_per_kf']
-    n_kf = params['keyframes']
-
     base_cases = [
         ('frame_014s', 168000),
         ('frame_029s', 348000),
+        ('frame_056s', 672000),
         ('frame_060s', 720000),
+        ('frame_065s', 780000),
         ('frame_121s', 1452000),
     ]
     cases = []
@@ -66,7 +65,7 @@ def main():
         sim_rows = [sim_bytes[y * 640:(y + 1) * 640] for y in range(480)]
         write_gray_png(png_path, 640, 480, sim_rows)
 
-        kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
+        kf_idx = gen_video_rom.kf_index_at_ticks(params, song_ticks)
         ref_rows = gen_video_rom.render_vga_frame_from_params(
             params, kf_idx, hard_edges=hard_edges, frame_odd=frame_odd
         )
