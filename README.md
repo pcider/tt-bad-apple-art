@@ -10,14 +10,14 @@ A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple
 ## How it works
 
 - **Song:** shadow1229's TT03 Bad Apple player, rewritten lean: the same 12 kHz bitstream, checked tick for tick against the original Verilog, from 33 flip-flops instead of 175 (about 9,600 um2 of cells instead of 22,900). The melody is 153 phrase ids pointing at 22 phrases of up to 8 notes, played as a 1-bit square wave on `uio[7]` (inverted copy on `uio[6]`). `src/song_rom.v` is generated from the TT03 tables by `tools/gen_song_rom.py`.
-- **Video:** 131 keyframes of 32x24 (stored at 16x12 and smoothed with Scale2x), one new picture every 1.7 seconds, spread over the whole song. The frames are a Boolean function of frame number and position, synthesised straight into gates, and drawn while racing the VGA beam at 640x480, 60 Hz, on a Tiny VGA PMOD (`uo[7:0]`).
+- **Video:** 131 keyframes stored at 16x12 (one new picture every 1.7 seconds, spread over the whole song) as a Boolean function of frame number and position, synthesised straight into gates and drawn while racing the VGA beam at 640x480, 60 Hz, on a Tiny VGA PMOD (`uo[7:0]`). By default (`ui[1] = 0`), a multiplier-free signed-distance edge smoother and 2x2 frame-inverted Bayer dither use all 4 grey levels of the 2-bit-per-channel VGA output to draw anti-aliased diagonals and edges; `ui[1] = 1` switches back to the hard black/white 32x24 Scale2x blocks.
 - **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the frame counter steps every 20,067 song ticks, so picture and music stay locked. `ui[0]` pauses both.
 
 ## How to test
 
 1. Tiny VGA PMOD on the output header, TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) on the bidirectional header.
-2. Set the demo board clock to 25.175 MHz, `ui[0] = 0`, and release `rst_n`.
-3. Video and song start together; `ui[0] = 1` pauses, `rst_n` restarts.
+2. Set the demo board clock to 25.175 MHz, `ui[0] = 0`, `ui[1] = 0`, and release `rst_n`.
+3. Video and song start together; `ui[0] = 1` pauses, `ui[1] = 1` selects hard black/white edges, `rst_n` restarts.
 
 Simulation:
 

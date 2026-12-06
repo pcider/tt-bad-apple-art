@@ -38,22 +38,33 @@ def check_frames(frame_specs):
 
         song_ticks = int(sec * F_CLK // SONG_DIV)
         kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+        ref_pair = [
+            gen_video_rom.render_vga_frame_from_params(params, kf_idx, hard_edges=False, frame_odd=0),
+            gen_video_rom.render_vga_frame_from_params(params, kf_idx, hard_edges=False, frame_odd=1),
+        ]
 
-        mismatches = 0
+        best_mismatches = None
         rgb_err = 0
-        for y in range(HEIGHT):
-            rr = ref_rows[y]
-            row_off = y * WIDTH * 3
-            for x in range(WIDTH):
-                idx = row_off + x * 3
-                r = raw[idx]
-                g = raw[idx + 1]
-                b = raw[idx + 2]
-                if r != g or g != b:
-                    rgb_err += 1
-                if r != rr[x]:
-                    mismatches += 1
+        for parity, ref_rows in enumerate(ref_pair):
+            mm = 0
+            re = 0
+            for y in range(HEIGHT):
+                rr = ref_rows[y]
+                row_off = y * WIDTH * 3
+                for x in range(WIDTH):
+                    idx = row_off + x * 3
+                    r = raw[idx]
+                    g = raw[idx + 1]
+                    b = raw[idx + 2]
+                    if parity == 0 and (r != g or g != b):
+                        re += 1
+                    if r != rr[x]:
+                        mm += 1
+            if parity == 0:
+                rgb_err = re
+            if best_mismatches is None or mm < best_mismatches:
+                best_mismatches = mm
+        mismatches = best_mismatches
 
         total_mismatches += mismatches
         total_rgb_err += rgb_err

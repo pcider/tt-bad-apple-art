@@ -29,7 +29,7 @@ project:
 pinout:
   # Inputs
   ui[0]: "pause"
-  ui[1]: ""
+  ui[1]: "hard edges"
   ui[2]: ""
   ui[3]: ""
   ui[4]: ""
