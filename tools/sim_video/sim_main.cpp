@@ -129,6 +129,7 @@ struct SimConfig {
     double pause_start_s = 14.0;
     double pause_dur_s = 2.0;
     double pause_resume_s = 2.0;
+    uint8_t ui_in = 0;
     bool quiet = false;
 };
 
@@ -180,7 +181,7 @@ int run_simulation(SimConfig& cfg) {
     uint64_t pause_pcm_samples = 0;
 
     top->ena = 1;
-    top->ui_in = 0;
+    top->ui_in = cfg.ui_in;
     top->uio_in = 0;
     top->rst_n = 0;
     top->clk = 0;
@@ -300,9 +301,9 @@ int run_simulation(SimConfig& cfg) {
     for (uint64_t cyc = 0; cyc < total_cycles; cyc++) {
         if constexpr (PauseMode) {
             if (__builtin_expect(cyc == pause_start_cyc, 0)) {
-                dut->ui_in = 1;
+                dut->ui_in = cfg.ui_in | 1u;
             } else if (__builtin_expect(cyc == pause_end_cyc, 0)) {
-                dut->ui_in = 0;
+                dut->ui_in = cfg.ui_in;
             }
         }
 
@@ -537,6 +538,8 @@ int main(int argc, char** argv) {
             cfg.pause_dur_s = std::stod(argv[++i]);
             cfg.pause_resume_s = std::stod(argv[++i]);
             cfg.sim_seconds = cfg.pause_start_s + cfg.pause_dur_s + cfg.pause_resume_s;
+        } else if (a == "--ui-in" && i + 1 < argc) {
+            cfg.ui_in = static_cast<uint8_t>(std::stoi(argv[++i], nullptr, 0));
         } else if (a == "--quiet") {
             cfg.quiet = true;
         } else {

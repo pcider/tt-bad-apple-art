@@ -18,6 +18,7 @@ iverilog -g2005 -Wall -o .scratch/tmp/tb_video.vvp \
     src/vga_sync.v \
     src/video_core.v \
     src/video_rom.v \
+    src/audio_synth.v \
     test/tb_video.v
 
 vvp .scratch/tmp/tb_video.vvp

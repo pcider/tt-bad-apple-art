@@ -5,6 +5,8 @@
  * Bad Apple!! song player adapted from shadow1229/tt03-bad-apple with a
  * single-clock enable input (ce) and song-wrap pulse so it runs on a
  * 25.175 MHz system clock at its original 12 kHz time base.
+ * note_start, env_tick, tone_count and tone_period expose the note timing
+ * and the tone divider to audio_synth.v (no new state).
  */
 
 `default_nettype none
@@ -13,7 +15,11 @@ module shadow1229_player (
     input  wire [7:0] io_in,
     input  wire       ce,
     output wire [7:0] io_out,
-    output wire       song_wrap
+    output wire       song_wrap,
+    output wire       note_start,
+    output wire       env_tick,
+    output wire [7:0] tone_count,
+    output wire [7:0] tone_period
 );
 
   wire clk   = io_in[0];
@@ -55,6 +61,12 @@ module shadow1229_player (
 
   assign song_wrap = ce && (counter_cycle == 2'd0) && (n_note == 3'd0) &&
                      (ticks == 12'd0) && (phrase_address == MAX_COUNT);
+
+  // Next note loaded on this tick; envelope tick every 128 * 4 song ticks
+  assign note_start  = ce && (counter_cycle == 2'd3) && (ticks == 12'd0);
+  assign env_tick    = ce && (counter_cycle == 2'd3) && (ticks[6:0] == 7'd0);
+  assign tone_count  = counter;
+  assign tone_period = freq;
 
   wire [2:0] prev_note_idx = counter_note - 3'd1;
 

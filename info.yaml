@@ -27,6 +27,7 @@ project:
     - "vga_sync.v"
     - "video_core.v"
     - "video_rom.v"
+    - "audio_synth.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
@@ -34,7 +35,7 @@ pinout:
   # Inputs
   ui[0]: "pause"
   ui[1]: ""
-  ui[2]: ""
+  ui[2]: "audio mode"
   ui[3]: ""
   ui[4]: ""
   ui[5]: ""

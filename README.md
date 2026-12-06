@@ -9,22 +9,24 @@ A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple
 
 ## How it works
 
-- **Song:** a clock-enabled port of shadow1229's TT03 Bad Apple player. The melody is 153 phrase ids pointing at a small table of 8-note phrases, played as a 1-bit square wave on `uio[7]` (inverted copy on `uio[6]`).
+- **Song:** a clock-enabled port of shadow1229's TT03 Bad Apple player. The melody is 153 phrase ids pointing at a small table of 8-note phrases, driven differentially on `uio[7]` and `uio[6]`. With `ui[2] = 0` (default) it outputs the bit-exact TT03 1-bit square wave; with `ui[2] = 1`, `audio_synth.v` switches to a zero-DC 25% duty pulse wave at the same pitch with a per-note exponential decay envelope through a 7-bit first-order sigma-delta DAC at 25.175 MHz.
 - **Video:** 106 keyframes of 32x24 (stored at 16x12 and smoothed with Scale2x), about one new picture every two seconds, spread over the whole song. The frames are a Boolean function of frame number and position, synthesised straight into gates, and drawn while racing the VGA beam at 640x480, 60 Hz, on a Tiny VGA PMOD (`uo[7:0]`).
 - **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the frame counter steps every 24,800 song ticks, so picture and music stay locked. `ui[0]` pauses both.
 
 ## How to test
 
 1. Tiny VGA PMOD on the output header, TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) on the bidirectional header.
-2. Set the demo board clock to 25.175 MHz, `ui[0] = 0`, and release `rst_n`.
-3. Video and song start together; `ui[0] = 1` pauses, `rst_n` restarts.
+2. Set the demo board clock to 25.175 MHz, `ui[0] = 0`, `ui[2] = 0` (TT03 square) or `ui[2] = 1` (enhanced synth), and release `rst_n`.
+3. Video and song start together; `ui[0] = 1` pauses, `ui[2]` toggles the audio mode, and `rst_n` restarts.
 
 Simulation:
 
 ```sh
 cd test
-make                  # cocotb: VGA timing, audio, pause
-bash run_video.sh     # renders frames and checks them pixel for pixel
+make                      # cocotb: VGA timing, audio, pause
+bash run_video.sh         # renders frames and checks them pixel for pixel
+make audio                # checks mode 0 melody against TT03 reference
+python3 audio/test_synth.py # checks mode 1 synth, envelope, DC, and pitch
 ```
 
 ## Building the video ROM
