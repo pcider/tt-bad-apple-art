@@ -6,8 +6,7 @@
 // (test/tt03_player_ref.v), checking the speaker on every tick and the
 // song_wrap pulse against the TT03 phrase-address wrap. Run from the repo root:
 //   iverilog -g2005 -o /tmp/loop.vvp test/song_loop_tb.v src/player.v \
-//     src/freq_db.v src/freq_db_2.v src/phrase_db.v src/phrase_db_2.v \
-//     src/phrase_id_db.v && vvp /tmp/loop.vvp
+//     src/song_rom.v && vvp /tmp/loop.vvp
 module song_loop_tb;
 
   reg clk   = 1'b0;

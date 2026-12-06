@@ -12,11 +12,11 @@ You can also include images in this folder and reference them in the markdown. E
 This project plays the full 219-second *Bad Apple!!* chiptune melody alongside synchronized 640x480 @ 60 Hz VGA silhouette video, stored entirely in GF180 standard-cell logic gates on a 1x2 Tiny Tapeout tile with zero external memory.
 
 - **Single-clock architecture (25.175 MHz)**: A modulo-2098 counter generates a single-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error) with no derived clocks.
-- **Song engine (`player.v`, `phrase*_db.v`, `freq_db*.v`)**: A clock-enabled port of `shadow1229/tt03-bad-apple` that stores 153 repeated 8-note phrases and a frequency divider table in combinational ROMs, driving a 1-bit square wave differentially on `uio[7]` and `uio[6]`.
+- **Song engine (`player.v`, `song_rom.v`)**: Plays exactly the same 12 kHz bitstream as `shadow1229/tt03-bad-apple` (checked tick for tick against the original Verilog) from 153 phrase ids pointing at 22 phrases of up to 8 notes, driving a 1-bit square wave differentially on `uio[7]` and `uio[6]`. It is a lean rewrite: 33 flip-flops instead of 175 and about 9,600 um2 of GF180 cells instead of 22,900, which pays for more video keyframes (see "Lean song engine" below).
 - **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
   - Uses **Strategy 5** (half-resolution keyframes + registered row buffers + symmetric 4-neighbor Scale2x/EPX corner rounding).
-  - Stores **106 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.484 fps`), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
-  - The keyframe counter advances strictly on the 12 kHz song enable (`24,800` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
+  - Stores **131 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.598 fps`, one new picture every 1.7 s), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
+  - The keyframe counter advances strictly on the 12 kHz song enable (`20,067` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
   - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and Scale2x reads purely from flip-flops.
 
 ## Pinout
@@ -55,13 +55,34 @@ All six colour bits (`R1, G1, B1, R0, G0, B0`) are driven identically to produce
 
 `src/video_rom.v` and `tools/video_params.json` are generated from the 80x60 1-bit source frames by `tools/gen_video_rom.py`:
 
-- `--size <10..100>`: Single scaling knob: the percentage of the full 204-keyframe ROM to keep. The committed design uses `--size 52` (106 keyframes, 83.9% time-averaged accuracy). Hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14): sizes 80 to 100 fail detailed placement (the resizer adds 1,000+ buffers to the ROM's high-fanout nets), size 60 places but does not converge in detailed routing, sizes 45 and 52 pass with 0 routing/DRC/LVS/antenna errors (52: 66.7% of the 1x2 tile).
+- `--size <10..100>`: Single scaling knob: the percentage of the full 204-keyframe ROM to keep. The committed design uses `--size 64` (131 keyframes, 85.7% time-averaged accuracy), paid for by the lean song engine. Hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14): size 64 passes with 0 routing/DRC/LVS/antenna errors and all 13 precheck checks (52.9% Tiny Tapeout utilisation, 78.1% of the core in cells); sizes 68, 72, 80 and 100 fail detailed placement (DPL-0036) during design repair or clock-tree synthesis, on a few cells near the top edge where the pins pull the logic (size 80 also fails with the default 60% placement density). The resizer adds 600 to 900 buffers to the ROM's high-fanout nets, so post-repair area, not synthesis area, is the limit. With the original TT03 player, 52 was the largest size that passed.
 - `--strategy <5|3b>`: Encoding strategy (`5` = half-res Boolean ROM + Scale2x, default; `3b` = polarity-aware 8-band contour with K=4 temporal interpolation).
 - `--res <WxH>`: Effective resolution (`32x24` default, `40x30`, `48x36`, `64x48`).
 - `--keyframes <N>` or `--fps <F>`: Override keyframe count directly.
 - `--select <consensus|midpoint>`: Window majority-vote consensus (default) or midpoint snapshot per keyframe.
 
-Timing at 25.175 MHz: +13.6 ns setup slack at the typical corner (25 C, 3.3 V) and no violations; the slow corner (125 C, 3.0 V) misses by about 12 ns, so a hot chip would need a clock of about 19 MHz. If CI routing ever fails, step `--size` down to `45` (92 keyframes, also verified).
+Timing at 25.175 MHz (size 64): +11.0 ns setup slack at the typical corner (25 C, 3.3 V) and no violations; the slow corner (125 C, 3.0 V) misses by 15.9 ns (19.3 ns with maximum wire RC). Every path that misses at the slow corner has several clocks to settle by construction: the video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA without multicycle constraints counts them anyway. If CI placement or routing ever fails, step `--size` down (`52`, 106 keyframes, passed with the original, larger song engine).
+
+## Lean song engine
+
+The TT03 player copied every table output into registers: the phrase id, the whole 32-bit phrase word, its lengths and note count, the frequency index and the divider, 101 flip-flops in the source and 175 after synthesis (Yosys turns each table's address register into a wider register on its data). The music is a pure function of time since reset, so the rewrite keeps only what counts time and reads everything else from the tables every tick:
+
+| Register | Bits | Role |
+|---|---|---|
+| `phrase_address` | 8 | Song position (same phrase counter as TT03, wraps after 256 phrases) |
+| `note_idx` | 3 | Nibble of the phrase that is playing; TT03's `counter_note` and `n_note` always moved together, so one counter plus a "last note" bit in the table replaces both |
+| `cycle` | 2 | TT03 `counter_cycle`, free-running mod 4 (every note lasts a multiple of 4 ticks) |
+| `ticks` | 11 | TT03 `ticks` as an 11-bit LFSR (one XOR instead of a 12-bit decrementer); all-ones stands for TT03 `ticks == 0`, and the four note lengths (326, 435, 652, 1304) are stored as LFSR seeds |
+| `counter` | 8 | Square-wave divider, unchanged |
+| `speaker` | 1 | Registered output, unchanged |
+
+Other savings: the clock enable is folded into the counters (`x + ce`) instead of an enable multiplexer per bit; the phrase-id table is written by song section (`a[7:4]` picks intro, verse or chorus, `a[3:0]` the phrase inside it); the phrase, tone and length codes in `song_rom.v` were picked by a simulated-annealing search on GF180 synthesis area. `src/song_rom.v` is generated by `tools/gen_song_rom.py` from the verbatim TT03 tables kept in `test/tt03_player_ref.v`, and the generator replays every note of the song through the new tables before writing them.
+
+Checks: `test/compare_tb.v` runs the verbatim TT03 player next to the chip and compares the audio pin on every 12 kHz tick (300,000 ticks, plus 2,500 ticks with the real 2098 divider); `test/song_loop_tb.v` compares two whole song loops (9.5 million ticks, including the `song_wrap` pulse that restarts the video).
+
+Ideas that did not pay off: picking octaves by tapping divider bits (a1k0n's trick) is not bit-exact here, because TT03's divider periods are `F + 1` ticks and half of its octave pairs differ by one tick, and the duty cycle would change; an LFSR for the 12 kHz divider or the square-wave divider saves nothing once the reload compare and the duty-cycle compare are counted; sharing the 12 kHz divider with the VGA counters would jitter the tick, since 2098 is not a multiple of 800.
+
+For an add-on synth the player also exports `note_start` (one-tick strobe, with `ce`, when a note or rest starts) and `note_div` (the divider of the sounding note; period `note_div + 1` ticks, 0 = rest). The top level leaves both unconnected, so they cost nothing.
 
 ## Credits
 
