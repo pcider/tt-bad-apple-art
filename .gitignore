@@ -9,3 +9,13 @@ test/sim_build
 test/__pycache__/
 test/results.xml
 test/gate_level_netlist.v
+*.fst
+venv/
+test/out/
+compare.log
+stat.txt
+*.vvp
+yosys.log
+.scratch/
+test/*.fst
+__pycache__/

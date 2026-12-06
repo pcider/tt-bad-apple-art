@@ -1,6 +1,8 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/wokwi_test/badge.svg) ![](../../workflows/fpga/badge.svg)
+![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
 
-# Tiny Tapeout Wokwi Project Template
+# Bad Apple song player (GF180 port)
+
+A GF180 Tiny Tapeout port of [shadow1229's TT03 Bad Apple player](https://github.com/shadow1229/tt03-bad-apple): it plays *Bad Apple!!* on a piezo speaker connected across `uo[0]` and `uo[1]`. The design runs from a 12 kHz clock.
 
 - [Read the documentation for project](docs/info.md)
 
@@ -10,30 +12,21 @@ Tiny Tapeout is an educational project that aims to make it easier and cheaper t
 
 To learn more and get started, visit https://tinytapeout.com.
 
-## Wokwi Projects
+## How it works
 
-Edit the [info.yaml](info.yaml) and change the `wokwi_id` to the ID of your Wokwi project. You can find the ID in the URL of your project, it's the big number after `wokwi.com/projects/`.
+The song is stored as 153 phrase ids. Each phrase describes up to eight notes as packed 4-bit frequency ids plus per-note length bits, so the whole song fits in a small ROM instead of a note-by-note table. A small sequencer reads the phrase id, the phrase data and then each note's frequency and length, driving a programmable clock divider that toggles the speaker.
 
-The GitHub action will automatically fetch the digital netlist from Wokwi and build the ASIC files.
+## How to test
 
-## Enable GitHub actions to build the results page
+Apply a 12 kHz clock to `clk` and release `rst_n`; connect a piezo speaker across `uo[0]` (speaker +) and `uo[1]` (speaker -). See [docs/info.md](docs/info.md) for details.
 
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
+For RTL simulation, install the test requirements and run:
 
-## Resources
+```sh
+cd test
+make
+```
 
-- [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
-- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
+## NOTICE
 
-## What next?
-
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
-  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+This project is a port of [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple), originally written by **shadow1229** for Tiny Tapeout TT03. The original design and its Verilog sources are licensed under the **Apache License 2.0**; the ported sources in `src/` retain that licence. See the repository's [LICENSE](LICENSE) file for the full Apache-2.0 text.
