@@ -31,9 +31,13 @@ module video_core (
 );
 
   // Parameters exported as constant wires by the generated video_rom.v
-  wire [8:0]  n_kf_m1;
-  wire [8:0]  kf_mask;
+  wire [9:0]  n_kf_m1;
+  wire [9:0]  kf_mask;
   wire [15:0] ticks_per_kf_m1;
+  wire [15:0] tick_mask;
+  wire [9:0]  init_kf;
+  wire [15:0] init_tick;
+  wire        clip_loop;
   wire [4:0]  w_lo_m1;
   wire [4:0]  h_lo_m1;
   wire [31:0] w_mask;
@@ -47,6 +51,10 @@ module video_core (
       .n_kf_m1        (n_kf_m1),
       .kf_mask        (kf_mask),
       .ticks_per_kf_m1(ticks_per_kf_m1),
+      .tick_mask      (tick_mask),
+      .init_kf        (init_kf),
+      .init_tick      (init_tick),
+      .clip_loop      (clip_loop),
       .w_lo_m1        (w_lo_m1),
       .h_lo_m1        (h_lo_m1),
       .w_mask         (w_mask),
@@ -59,10 +67,10 @@ module video_core (
 
   // Song-locked video time base (freezes whenever song_en is gated by pause)
   reg [15:0] kf_tick;
-  reg [8:0]  kf_song;
+  reg [9:0]  kf_song;
 
   // Tear-free keyframe index latched once per VGA frame during vertical blank
-  reg [8:0]  rom_kf;
+  reg [9:0]  rom_kf;
   reg [4:0]  rom_y;
   wire [31:0] rom_data;
 
@@ -153,9 +161,9 @@ module video_core (
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      kf_tick   <= 16'd0;
-      kf_song   <= 9'd0;
-      rom_kf    <= 9'd0;
+      kf_tick   <= init_tick;
+      kf_song   <= init_kf;
+      rom_kf    <= init_kf;
       rom_y     <= 5'd0;
       row_cur   <= 32'd0;
       row_nb    <= 32'd0;
@@ -168,18 +176,22 @@ module video_core (
       hsync_out <= 1'b1;
       vsync_out <= 1'b1;
     end else begin
-      // 1. Song-locked keyframe progression
+      // 1. Song-locked keyframe progression (clamps in full-song mode, wraps in clip mode)
       if (song_wrap) begin
-        kf_tick <= 16'd0;
-        kf_song <= 9'd0;
+        kf_tick <= init_tick;
+        kf_song <= init_kf;
       end else if (song_en) begin
         if (kf_tick == ticks_per_kf_m1) begin
           kf_tick <= 16'd0;
-          if (kf_song < n_kf_m1) begin
-            kf_song <= (kf_song + 9'd1) & kf_mask;
+          if (kf_song == n_kf_m1) begin
+            if (clip_loop) begin
+              kf_song <= 10'd0;
+            end
+          end else begin
+            kf_song <= (kf_song + 10'd1) & kf_mask;
           end
         end else begin
-          kf_tick <= kf_tick + 16'd1;
+          kf_tick <= (kf_tick + 16'd1) & tick_mask;
         end
       end
 
