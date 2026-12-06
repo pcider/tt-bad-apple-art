@@ -63,9 +63,13 @@ module video_core (
   reg [4:0]  rom_y;
   wire [31:0] rom_data;
 
+  // rom_data is only sampled outside vertical sync (vy 522 and visible lines),
+  // so gating the address with vsync_in changes nothing on the outputs. It
+  // turns the 12 address bits into internal nets that synthesis can buffer
+  // (SYNTH_STRATEGY "AREA 3") instead of 60-100 ROM loads per flip-flop.
   video_rom rom_i (
-      .kf (rom_kf),
-      .y  (rom_y),
+      .kf (rom_kf & {9{vsync_in}}),
+      .y  (rom_y & {5{vsync_in}}),
       .row(rom_data)
   );
 
