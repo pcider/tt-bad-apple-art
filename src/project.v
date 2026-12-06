@@ -14,7 +14,7 @@
 
 `default_nettype none
 
-module tt_um_pcider_bad_apple_av #(
+module tt_um_pcider_bad_apple_vga #(
     parameter [11:0] SONG_DIV_MAX = 12'd2097
 ) (
     input  wire [7:0] ui_in,    // Dedicated inputs

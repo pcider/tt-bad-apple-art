@@ -2,7 +2,7 @@
 `timescale 1ns / 1ps
 
 // Equivalence and timing test:
-// 1) Runs the original 12 kHz player side by side with tt_um_pcider_bad_apple_av
+// 1) Runs the original 12 kHz player side by side with tt_um_pcider_bad_apple_vga
 //    (default 25.175 MHz / 2098 divider) to verify exact clock-enable rate
 //    within 0.01% of 12 kHz and cycle-accurate speaker equivalence.
 // 2) Runs 300,000 song ticks with SONG_DIV_MAX=1 to verify identical note
@@ -29,7 +29,7 @@ module compare_tb;
   wire [7:0] real_uo_out;
   wire [7:0] real_uio_out;
   wire [7:0] real_uio_oe;
-  tt_um_pcider_bad_apple_av dut_real (
+  tt_um_pcider_bad_apple_vga dut_real (
       .ui_in  (8'b0),
       .uo_out (real_uo_out),
       .uio_in (8'b0),
@@ -44,7 +44,7 @@ module compare_tb;
   wire [7:0] fast_uo_out;
   wire [7:0] fast_uio_out;
   wire [7:0] fast_uio_oe;
-  tt_um_pcider_bad_apple_av #(
+  tt_um_pcider_bad_apple_vga #(
       .SONG_DIV_MAX(12'd1)
   ) dut_fast (
       .ui_in  (8'b0),

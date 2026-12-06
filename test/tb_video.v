@@ -19,7 +19,7 @@ module tb_video;
 
   always #5 clk = ~clk;
 
-  tt_um_pcider_bad_apple_av #(
+  tt_um_pcider_bad_apple_vga #(
       .SONG_DIV_MAX(12'd0)
   ) dut (
       .ui_in  (ui_in),
