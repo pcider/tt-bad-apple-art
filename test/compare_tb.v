@@ -1,7 +1,8 @@
 `default_nettype none
 `timescale 1ns / 1ps
 
-// Equivalence and timing test:
+// Equivalence and timing test against the verbatim TT03 player (test/tt03_player_ref.v,
+// included below; run from the repo root like every other test command):
 // 1) Runs the original 12 kHz player side by side with tt_um_pcider_bad_apple_vga
 //    (default 25.175 MHz / 2098 divider) to verify exact clock-enable rate
 //    within 0.01% of 12 kHz and cycle-accurate speaker equivalence.
@@ -18,11 +19,9 @@ module compare_tb;
 
   // Original TT03 player running directly at 12 kHz (ce = 1'b1).
   wire [7:0] orig_io_out;
-  shadow1229_player original (
-      .io_in    ({6'b0, reset, orig_clk}),
-      .ce       (1'b1),
-      .io_out   (orig_io_out),
-      .song_wrap()
+  tt03_ref_player original (
+      .io_in ({6'b0, reset, orig_clk}),
+      .io_out(orig_io_out)
   );
 
   // Full-rate DUT with default 25.175 MHz -> 12 kHz divider (SONG_DIV_MAX=2097).
@@ -60,11 +59,9 @@ module compare_tb;
   // Separate original instance stepped on dut_real's song_en.
   reg orig_real_clk = 1'b0;
   wire [7:0] orig_real_out;
-  shadow1229_player original_real (
-      .io_in    ({6'b0, reset, orig_real_clk}),
-      .ce       (1'b1),
-      .io_out   (orig_real_out),
-      .song_wrap()
+  tt03_ref_player original_real (
+      .io_in ({6'b0, reset, orig_real_clk}),
+      .io_out(orig_real_out)
   );
 
   integer mismatches = 0;
@@ -175,3 +172,5 @@ module compare_tb;
 endmodule
 
 `default_nettype wire
+
+`include "test/tt03_player_ref.v"

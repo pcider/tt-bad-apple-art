@@ -13,11 +13,7 @@ import audio_common as ac
 VERILOG_SOURCES = [
     'src/project.v',
     'src/player.v',
-    'src/freq_db.v',
-    'src/freq_db_2.v',
-    'src/phrase_db.v',
-    'src/phrase_db_2.v',
-    'src/phrase_id_db.v',
+    'src/song_rom.v',
     'src/vga_sync.v',
     'src/video_core.v',
     'src/video_rom.v',
