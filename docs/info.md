@@ -16,7 +16,7 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 - **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
   - Uses **Strategy 5** (half-resolution keyframes + registered row buffers + symmetric 4-neighbor Scale2x/EPX corner rounding).
   - Stores **106 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.484 fps`), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
-  - The keyframe counter advances strictly on the 12 kHz song enable (`12,886` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
+  - The keyframe counter advances strictly on the 12 kHz song enable (`24,800` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
   - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and Scale2x reads purely from flip-flops.
 
 ## Pinout
