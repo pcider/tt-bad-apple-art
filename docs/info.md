@@ -19,7 +19,7 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
   - **Hard (`ui[1] = 0`, default)**: the sum is thresholded at zero to pure black and white. **Grey (`ui[1] = 1`)**: the sum, clipped to a 0..12 ramp, is drawn with a 2x2 Bayer ordered dither inverted on alternate frames (`t -> 3 - t`) over the 4 grey levels of the Tiny VGA PMOD.
   - The frame counter advances strictly on the 12 kHz song enable (`10,269` ticks per frame) and the decoder latches the frame number in vertical blank, so frames never tear and audio and video pause and restart together.
   - `R` is 6 bits and the adder 8 bits, the narrowest widths that are exact for this ROM on every frame (`tools/gen_transform.py check L2e`).
-  - Accuracy: every stored frame matches its own source frames on at least 80% of pixels; against the source at every displayed moment (80x60, 55 to 80 s of the song) the picture matches on 83.0% of pixels on average (the same as 106 classic keyframes) and stays above 71.8% for 90% of the time, with a new picture 2.4 times as often.
+  - Accuracy: every stored frame matches its own source frames on at least 80% of pixels. Comparing the default hard-mode output to the source throughout the 55 to 80 s clip (750 samples at 30 fps, both reduced to 80x60 and thresholded) gives 83.0% mean pixel agreement, 71.3% at the 10th percentile and 28.4% in the worst frame.
 
 ## Pinout
 
@@ -64,9 +64,19 @@ The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LS
 | S2 | 512 (2.34 fps) | sa4, 6x5, 4-frame WHT | 60.5k um2 | Fails detailed placement (DPL-0036) |
 | S6 | 384 (1.75 fps) | sa4, 6x5, 4-frame WHT | 58.0k um2 | Not built |
 | L2b | 512 (2.34 fps) | pow2, 6x4, 4-frame WHT | 53.0k um2 | Fails detailed placement (DPL-0036) during clock-tree synthesis |
-| **L2e (committed)** | **256 (1.17 fps)** | **pow2, 6x4, 2-frame WHT** | **50.3k um2** | **Passes**: 0 routing/DRC/LVS/antenna errors, precheck 13/13, 55.0% Tiny Tapeout utilisation (69.3% of the core in cells), Metal3 68.3% at global routing |
+| L2e (submitted, `tr-l2e`) | 256 (1.17 fps) | pow2, 6x4, 2-frame WHT | 49.6k um2 | Grey default, original cell policy |
+| L2e control (`x-l2e-opt-control`) | 256 (1.17 fps) | pow2, 6x4, 2-frame WHT | 49.6k um2 | Hard default, original cell policy |
+| **L2e opt (`x-l2e-opt-a`, this branch)** | **256 (1.17 fps)** | **pow2, 6x4, 2-frame WHT** | **49.6k um2** | **Hard default, delay cells excluded** |
 
-Timing at 25.175 MHz (L2e): +12.2 ns setup slack at the typical corner (25 C, 3.3 V); the slow corner (125 C, 3.0 V) misses by 17.3 ns.
+Post-route results at 25.175 MHz. TT utilisation is from the Tiny Tapeout stats; core utilisation is the final standard-cell fraction. Metal3 and total overflow are from global routing, before detailed routing. Setup slack is in ns: typical is 25 C / 3.3 V at nominal RC; slow is 125 C / 3.0 V at nominal and maximum RC.
+
+| Build | TT / core utilisation | Metal3 / overflow | Typical slack | Slow slack, nom / max RC | Typical slew violations | Delay cells | Precheck |
+|---|---|---|---:|---:|---:|---:|---|
+| `tr-l2e` | 55.0% / 69.3% | 68.25% / 2 | +12.18 | -14.80 / -17.30 | 105 | 52 | 13/13 |
+| `x-l2e-opt-control` | 55.0% / 70.7% | 83.16% / 157 | +7.55 | -23.57 / -28.63 | 168 | 58 | 13/13 |
+| **`x-l2e-opt-a`** | **55.0% / 69.7%** | **76.70% / 8** | **+9.44** | **-20.12 / -23.84** | **60** | **0** | **13/13** |
+
+All three layouts finished with zero detailed-routing, Magic DRC, LVS and antenna errors. Excluding delay cells improved worst slow slack by 4.79 ns over the hard-default control, without relaxing constraints. It did not reach the +12 ns typical target or improve on the submitted layout's -17.30 ns worst slow slack. The exclusion is retained here as the better of the two hard-default layouts, not as a timing upgrade to the submission.
 
 ## Lean song engine
 
