@@ -21,12 +21,19 @@ module tt_um_pcider_bad_apple (
 );
 
   wire [7:0] speaker_out;
+  wire       song_wrap;
+  wire       note_start;
+  wire [7:0] note_div;
 
-  // The original player takes {reset, clk} on io_in[1:0] and drives the
-  // speaker differentially on io_out[1:0].
+  // The lean player takes {reset, clk} on io_in[1:0] and a 12 kHz tick enable.
+  // Here clk is already 12 kHz, so ce is tied high.
   shadow1229_player player (
-      .io_in ({6'b0, ~rst_n, clk}),
-      .io_out(speaker_out)
+      .io_in     ({6'b0, ~rst_n, clk}),
+      .ce        (1'b1),
+      .io_out    (speaker_out),
+      .song_wrap (song_wrap),
+      .note_start(note_start),
+      .note_div  (note_div)
   );
 
   // uo[0] = speaker +, uo[1] = speaker - (inverted speaker).
@@ -34,8 +41,8 @@ module tt_um_pcider_bad_apple (
   assign uio_out = 8'b0;
   assign uio_oe  = 8'b0;
 
-  // List all unused inputs to prevent warnings
-  wire _unused = &{ena, ui_in, uio_in, 1'b0};
+  // List all unused inputs and internal signals to prevent warnings
+  wire _unused = &{ena, ui_in, uio_in, speaker_out[7:1], song_wrap, note_start, note_div, 1'b0};
 
   (* keep *) badapple_art u_art ();
 

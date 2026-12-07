@@ -19,11 +19,7 @@ project:
   source_files:
     - "project.v"
     - "player.v"
-    - "freq_db.v"
-    - "freq_db_2.v"
-    - "phrase_db.v"
-    - "phrase_db_2.v"
-    - "phrase_id_db.v"
+    - "song_rom.v"
     - "badapple_art.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
