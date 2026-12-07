@@ -12,6 +12,7 @@ test/gate_level_netlist.v
 *.fst
 venv/
 test/out/
+test/audio/out/
 compare.log
 stat.txt
 *.vvp
