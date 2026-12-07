@@ -2,9 +2,25 @@
  * Copyright (c) 2023 shadow1229, 2026 cider
  * SPDX-License-Identifier: Apache-2.0
  *
- * Bad Apple!! song player adapted from shadow1229/tt03-bad-apple with a
- * single-clock enable input (ce) and song-wrap pulse so it runs on a
- * 25.175 MHz system clock at its original 12 kHz time base.
+ * Lean Bad Apple!! song player. Plays the same 12 kHz bitstream as
+ * shadow1229/tt03-bad-apple (checked tick for tick by test/compare_tb.v)
+ * with 33 flip-flops instead of 175:
+ *   phrase_address : song position, same 8-bit phrase counter as TT03
+ *   note_idx       : nibble of the phrase that is playing (7 down to last)
+ *   cycle          : TT03 counter_cycle, free-running mod 4
+ *   ticks          : TT03 ticks as an 11-bit LFSR stepped on cycle 3; all-ones
+ *                    means TT03 ticks == 0 (the 4 silent ticks between notes)
+ *   counter        : square-wave divider, as TT03
+ *   speaker        : registered output, as TT03
+ * Phrase, tone, divider and note length are looked up combinationally every
+ * tick from src/song_rom.v (generated from the TT03 tables) instead of being
+ * copied into registers.
+ *
+ * Outputs for audio_synth.v (no new state):
+ *   note_start  : one-tick strobe (with ce) when a note or rest starts
+ *   env_tick    : envelope decay strobe (~23.4 Hz, 2/3/5/10 ticks per note length)
+ *   tone_count  : current square-wave divider count
+ *   tone_period : divider of the sounding note (0 = rest or inter-note gap)
  */
 
 `default_nettype none
@@ -13,189 +29,82 @@ module shadow1229_player (
     input  wire [7:0] io_in,
     input  wire       ce,
     output wire [7:0] io_out,
-    output wire       song_wrap
+    output wire       song_wrap,
+    output wire       note_start,
+    output wire       env_tick,
+    output wire [7:0] tone_count,
+    output wire [7:0] tone_period
 );
 
   wire clk   = io_in[0];
   wire reset = io_in[1];
 
-  wire [4:0]  phrase_id_wire;
-  wire [31:0] phrase_wire;
-  wire [31:0] phrase_wire_2;
-  wire [7:0]  freq_wire;
-  wire [7:0]  freq_wire_2;
-  wire [7:0]  length_wire;
-  wire [7:0]  length_wire_2;
-  wire [2:0]  n_wire;
-  wire [2:0]  n_wire_2;
-
-  reg        length_note;
-  reg [7:0]  length_entry;
-  reg [2:0]  n_note;
   reg [7:0]  phrase_address;
-  reg [4:0]  phrase_id_total;
-  reg [3:0]  phrase_id;
-  reg        phrase_type;
-  reg [31:0] phrase;
-  reg [3:0]  freq_address;
-  reg [7:0]  freq;
-  reg        speaker;
-  reg        is_highkey;
-  reg [1:0]  counter_cycle;
-  reg [2:0]  counter_note;
-  reg [11:0] ticks;
+  reg [2:0]  note_idx;
+  reg [1:0]  cycle;
+  reg [10:0] ticks;
   reg [7:0]  counter;
+  reg        speaker;
 
-  localparam [7:0] HIGHKEY_COUNT = 8'd129;
-  localparam [7:0] MAX_COUNT     = 8'd255;
+  wire [4:0]  phrase_code;
+  wire [6:0]  note;
+  wire [7:0]  freq;
+  wire [10:0] seed;
 
-  assign io_out[0]   = speaker;
-  assign io_out[1]   = ~speaker;
-  assign io_out[7:2] = 6'b0;
+  wire is_highkey = (phrase_address >= 8'd129);
+  wire last_note  = note[6];
 
-  assign song_wrap = ce && (counter_cycle == 2'd0) && (n_note == 3'd0) &&
-                     (ticks == 12'd0) && (phrase_address == MAX_COUNT);
+  song_phrase_rom phrase_rom_i (
+      .a(phrase_address),
+      .d(phrase_code)
+  );
+  song_note_rom note_rom_i (
+      .a({phrase_code, note_idx}),
+      .d(note)
+  );
+  song_freq_rom freq_rom_i (
+      .a({phrase_code[4], is_highkey, note[3:0]}),
+      .d(freq)
+  );
+  song_len_rom len_rom_i (
+      .a(note[5:4]),
+      .d(seed)
+  );
 
-  wire [2:0] prev_note_idx = counter_note - 3'd1;
+  wire gap         = (ticks == 11'h7ff);
+  wire step        = ce && gap && (cycle == 2'd0);
+  wire load        = gap && (cycle == 2'd3);
+  wire next_phrase = step && last_note;
+
+  assign io_out      = {6'b0, ~speaker, speaker};
+  assign song_wrap   = next_phrase && (phrase_address == 8'd255);
+  assign note_start  = ce && load;
+  assign env_tick    = ce && (cycle == 2'd3) && ({ticks[8:7], ticks[4:0]} == 7'b11_10001);
+  assign tone_count  = counter;
+  assign tone_period = (gap && (cycle != 2'd0)) ? 8'd0 : freq;
 
   always @(posedge clk) begin
     if (reset) begin
-      phrase_address  <= 8'd0;
-      phrase_id_total <= 5'd0;
-      phrase_id       <= 4'd0;
-      phrase_type     <= 1'b0;
-      phrase          <= 32'd0;
-      freq_address    <= 4'd0;
-      freq            <= 8'd0;
-      speaker         <= 1'b0;
-      is_highkey      <= 1'b0;
-      counter_cycle   <= 2'd0;
-      counter_note    <= 3'd0;
-      ticks           <= 12'd0;
-      counter         <= 8'd0;
-      length_entry    <= 8'd0;
-      length_note     <= 1'b0;
-      n_note          <= 3'd0;
-    end else if (ce) begin
-      counter_cycle <= counter_cycle + 2'd1;
-      case (counter_cycle)
-        2'd1: begin
-          if (phrase_address < HIGHKEY_COUNT) begin
-            is_highkey <= 1'b0;
-          end else begin
-            is_highkey <= 1'b1;
-          end
-          phrase_id_total <= phrase_id_wire[4:0];
-          phrase_id       <= phrase_id_wire[3:0];
-          phrase_type     <= phrase_id_wire[4];
+      phrase_address <= 8'd0;
+      note_idx       <= 3'd0;
+      cycle          <= 2'd0;
+      ticks          <= 11'h7ff;
+      counter        <= 8'd0;
+      speaker        <= 1'b0;
+    end else begin
+      // Counters take ce as their step so they need no separate enable
+      phrase_address <= phrase_address + {7'd0, next_phrase};
+      note_idx       <= next_phrase ? 3'd7 : (note_idx - {2'd0, step});
+      cycle          <= cycle + {1'b0, ce};
+      counter        <= (ce && (gap || (counter == 8'd0))) ? freq : (counter - {7'd0, ce});
+      if (ce) begin
+        if (cycle == 2'd3) begin
+          ticks <= gap ? seed : {ticks[9:0], ticks[10] ^ ticks[8]};
         end
-
-        2'd2: begin
-          if (ticks == 12'd0) begin
-            if (n_note == 3'd0) begin
-              counter_note <= 3'b111;
-              if (phrase_type == 1'b0) begin
-                phrase       <= phrase_wire[31:0];
-                freq_address <= phrase_wire[31:28];
-                length_entry <= length_wire[7:0];
-                length_note  <= length_wire[7];
-                n_note       <= n_wire;
-              end else begin
-                phrase       <= phrase_wire_2[31:0];
-                freq_address <= phrase_wire_2[31:28];
-                length_entry <= length_wire_2[7:0];
-                length_note  <= length_wire_2[7];
-                n_note       <= n_wire_2;
-              end
-            end else begin
-              counter_note <= prev_note_idx;
-              n_note       <= n_note - 3'd1;
-              freq_address <= phrase[{prev_note_idx, 2'b00} +: 4];
-              length_note  <= length_entry[prev_note_idx];
-            end
-          end
-        end
-
-        2'd3: begin
-          if (ticks == 12'd0) begin
-            if (phrase_type == 1'b0) begin
-              counter <= freq_wire;
-              freq    <= freq_wire;
-              if (length_note == 1'b0) begin
-                ticks <= 12'd652;
-              end else begin
-                ticks <= 12'd1304;
-              end
-            end else begin
-              counter <= freq_wire_2;
-              freq    <= freq_wire_2;
-              if (phrase_id_total == 5'b10111) begin
-                ticks <= 12'd435;
-              end else begin
-                if (length_note == 1'b0) begin
-                  ticks <= 12'd326;
-                end else begin
-                  ticks <= 12'd652;
-                end
-              end
-            end
-          end else begin
-            ticks <= ticks - 12'd1;
-          end
-        end
-
-        default: begin
-          if (n_note == 3'd0) begin
-            if (ticks == 12'd0) begin
-              if (phrase_address < MAX_COUNT) begin
-                phrase_address <= phrase_address + 8'd1;
-              end else begin
-                phrase_address <= 8'd0;
-              end
-            end
-          end
-        end
-      endcase
-
-      if (ticks == 12'd0) begin
-        speaker <= 1'b0;
-      end else begin
-        if (counter > 8'd0) begin
-          counter <= counter - 8'd1;
-          speaker <= (counter >= {1'b0, freq[7:1]});
-        end else begin
-          counter <= freq;
-          speaker <= 1'b0;
-        end
+        speaker <= !gap && (counter != 8'd0) && (counter >= {1'b0, freq[7:1]});
       end
     end
   end
-
-  phrase_id_db phrase_id_db_i (
-      .address (phrase_address),
-      .db_entry(phrase_id_wire)
-  );
-  phrase_db phrase_db_i (
-      .address     (phrase_id),
-      .db_entry    (phrase_wire),
-      .length_entry(length_wire),
-      .n_note      (n_wire)
-  );
-  phrase_db_2 phrase_db_2_i (
-      .address     (phrase_id),
-      .db_entry    (phrase_wire_2),
-      .length_entry(length_wire_2),
-      .n_note      (n_wire_2)
-  );
-  freq_db freq_db_i (
-      .address   (freq_address),
-      .is_highkey(is_highkey),
-      .db_entry  (freq_wire)
-  );
-  freq_db_2 freq_db_2_i (
-      .address (freq_address),
-      .db_entry(freq_wire_2)
-  );
 
   wire _unused = &{io_in[7:2], 1'b0};
 

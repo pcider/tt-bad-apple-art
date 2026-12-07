@@ -8,7 +8,7 @@ This harness runs the whole design (`tt_um_pcider_bad_apple_vga`) cycle by cycle
 brew install verilator ffmpeg     # Verilator 5.x, ffmpeg with ffplay
 ```
 
-Python 3 (standard library only) for the checks. `run.sh` expects both tools in `/opt/homebrew/bin`; edit `VERILATOR` and `FFMPEG` at the top if yours live elsewhere.
+Python 3 (standard library only) for the checks. The scripts expect both tools in `/opt/homebrew/bin`; edit `VERILATOR` in `build.sh` and `FFMPEG` in `run.sh` and `clip.sh` if yours live elsewhere.
 
 ## Quick start
 
@@ -27,11 +27,19 @@ This builds the simulator, plays the full 220 s (219 s of song plus 1 s), and wr
 | `contact_sheet.png` | 24 evenly spaced frames |
 | `bad_apple_audio.wav` | The audio pin, 48 kHz 16-bit mono |
 
-It then checks three frames pixel for pixel against the Python reference (`tools/gen_video_rom.py`), compares audio and video lengths, and runs a pause test. The full run is about 5.5 billion clock cycles and takes around 12 minutes on an Apple Silicon Mac (about 7.8 million cycles per second, a third of real time).
+It then checks three frames pixel for pixel against the Python reference of the active transform variant (`tools/gen_transform.py`), compares audio and video lengths, and runs a pause test. The full run is about 5.5 billion clock cycles and takes around 12 minutes on an Apple Silicon Mac (about 7.8 million cycles per second, a third of real time).
+
+## A short clip
+
+```sh
+bash tools/sim_video/clip.sh 55 25 .scratch/transform
+```
+
+renders 55 s to 80 s (30 fps, with sound) to `.scratch/transform/bad_apple_<variant>_55s_25s.mp4` and checks three frames, each in the middle of a stored frame, pixel for pixel. The model always starts from reset, so it simulates the first 80 s (about 4 minutes).
 
 ## Running the simulator directly
 
-After one `run.sh` (or just its build step), the binary is `.scratch/sim/build/sim_vga`:
+After `build.sh` (which `run.sh` and `clip.sh` call), the binary is `.scratch/sim/build/sim_vga`:
 
 ```sh
 .scratch/sim/build/sim_vga --seconds 10 \
@@ -47,6 +55,7 @@ After one `run.sh` (or just its build step), the binary is `.scratch/sim/build/s
 | `--wav PATH` | Write the audio pin as a 48 kHz 16-bit WAV |
 | `--dump-frame T:PATH` | Save the frame nearest time T (seconds) as raw `rgb24` (921,600 bytes); repeatable |
 | `--pause-test START DUR RESUME` | Hold `ui[0]` (pause) high for DUR seconds at START and check that picture and sound freeze |
+| `--ui-in N` | Drive `ui_in` with value `N` (default `0`; e.g. `4` for enhanced audio mode `ui[2] = 1`) |
 | `--quiet` | Less progress output |
 
 To watch it live instead of writing a file, pipe into ffplay (it runs at about a third of real speed):
@@ -67,4 +76,4 @@ Sound is only written to the WAV, not played live.
 
 ## Changing the design
 
-`run.sh` lists the top module and the Verilog sources explicitly. If you rename the top module or add source files, update the `--top-module` line and the file list (keep them in step with `info.yaml`). The video decoder assumes the Tiny VGA PMOD pinout and 640x480 at 60 Hz, so it also works for other Tiny Tapeout VGA projects that follow that standard.
+`build.sh` lists the top module and the Verilog sources explicitly. If you rename the top module or add source files, update the `--top-module` line and the file list (keep them in step with `info.yaml`). The video decoder assumes the Tiny VGA PMOD pinout and 640x480 at 60 Hz, so it also works for other Tiny Tapeout VGA projects that follow that standard.

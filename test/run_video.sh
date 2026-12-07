@@ -10,15 +10,14 @@ export TMPDIR="$ROOT_DIR/.scratch/tmp"
 iverilog -g2005 -Wall -o .scratch/tmp/tb_video.vvp \
     src/project.v \
     src/player.v \
-    src/freq_db.v \
-    src/freq_db_2.v \
-    src/phrase_db.v \
-    src/phrase_db_2.v \
-    src/phrase_id_db.v \
+    src/song_rom.v \
     src/vga_sync.v \
     src/video_core.v \
     src/video_rom.v \
+    src/audio_synth.v \
     test/tb_video.v
 
-vvp .scratch/tmp/tb_video.vvp
+vvp .scratch/tmp/tb_video.vvp | tee test/out/tb_video.log
+grep -q 'TB_VIDEO: DONE' test/out/tb_video.log
 python3 test/render_and_compare.py
+python3 tools/gen_transform.py check

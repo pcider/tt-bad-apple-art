@@ -17,7 +17,7 @@ Inspecting `.scratch/ref/tt03-bad-apple.wav` (48 kHz, mono, 64-bit IEEE float, 2
 
 - Waveform: unfiltered 2-level digital square wave taking only `-0.75` and `+0.75`, after 56 leading `0.0` samples (1.17 ms), with no trailing silence.
 - Apparent tick clock: `12,048.19 Hz` (`83 us` exact period, `3.984` samples per tick at 48 kHz; `1/12000 = 83.333 us` truncated to integer microseconds). Every one of its 81,731 transitions matches our RTL bitstream to within 0.50 samples (0.010 ms) at `3.984` samples/tick.
-- Duration difference (215.06 s vs 219.07 s): the active melody in `phrase_id_db.v` (phrases 1..152) lasts `2,591,064` ticks = `215.931 s` at the chip rate (`25,175,000 / 2098 = 11,999.523 Hz`), followed by silent default phrases filling the remaining ~3.14 s of the 219.07 s video window. Scaling `215.931 s` by the reference tick ratio (`12,048.19 / 11,999.52 = 1.004056`) gives `215.059 s`.
+- Duration difference (215.06 s vs 219.07 s): the active melody (TT03 `phrase_id_db`, phrases 1..152) lasts `2,591,064` ticks = `215.931 s` at the chip rate (`25,175,000 / 2098 = 11,999.523 Hz`), followed by silent default phrases filling the remaining ~3.14 s of the 219.07 s video window. Scaling `215.931 s` by the reference tick ratio (`12,048.19 / 11,999.52 = 1.004056`) gives `215.059 s`.
 
 ## How to Run
 

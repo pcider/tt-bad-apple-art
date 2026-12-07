@@ -4,7 +4,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-VERILATOR="/opt/homebrew/bin/verilator"
 FFMPEG="/opt/homebrew/bin/ffmpeg"
 OUT_DIR=".scratch/sim"
 BUILD_DIR="$OUT_DIR/build"
@@ -13,25 +12,7 @@ BIN="$BUILD_DIR/sim_vga"
 mkdir -p "$BUILD_DIR"
 
 echo "=== 1. Build Verilator simulator (--threads 1, -O3, -fno-case, LTO) ==="
-"$VERILATOR" --cc --exe --build -j 8 \
-    -O3 -fno-case --x-assign fast --x-initial fast -Wno-fatal --threads 1 \
-    -CFLAGS "-std=c++17 -O3 -mcpu=native -flto" \
-    -LDFLAGS "-flto" \
-    -MAKEFLAGS "OPT_FAST=-O3 OPT_GLOBAL=-O3" \
-    --top-module tt_um_pcider_bad_apple_vga \
-    -Mdir "$BUILD_DIR" \
-    -o sim_vga \
-    src/project.v \
-    src/player.v \
-    src/freq_db.v \
-    src/freq_db_2.v \
-    src/phrase_db.v \
-    src/phrase_db_2.v \
-    src/phrase_id_db.v \
-    src/vga_sync.v \
-    src/video_core.v \
-    src/video_rom.v \
-    tools/sim_video/sim_main.cpp
+bash tools/sim_video/build.sh
 
 echo "=== 2. Simulate full 220.07 s (219.07 s song + 1 s) at 60 fps + 48 kHz WAV ==="
 VIDEO_CMD="$FFMPEG -y -loglevel error -f rawvideo -pix_fmt rgb24 -s 640x480 -framerate 5035/84 -i - -c:v libx264 -pix_fmt yuv420p -crf 23 -preset fast $OUT_DIR/video_only.mp4"

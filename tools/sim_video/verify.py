@@ -7,7 +7,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
-import gen_video_rom
+import gen_transform
 
 WIDTH = 640
 HEIGHT = 480
@@ -16,12 +16,8 @@ SONG_DIV = 2098
 
 
 def check_frames(frame_specs):
-    params_path = os.path.join(ROOT, 'tools', 'video_params.json')
-    with open(params_path, 'r') as f:
-        params = json.load(f)
-
-    ticks_per_kf = params['ticks_per_kf']
-    n_kf = params['keyframes']
+    cfg, q = gen_transform.load_variant()
+    bs = gen_transform.Basis(cfg)
 
     total_mismatches = 0
     total_rgb_err = 0
@@ -36,30 +32,45 @@ def check_frames(frame_specs):
         if len(raw) != expected_len:
             raise ValueError('unexpected rgb24 size for %s: %d' % (path, len(raw)))
 
-        song_ticks = int(sec * F_CLK // SONG_DIV)
-        kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+        # The dumped picture is latched in the vertical blank 1 to 2 VGA frames after the
+        # requested time, so take the frame index there; pick times away from frame steps
+        song_ticks = int((sec + 0.025) * F_CLK // SONG_DIV)
+        fr = gen_transform.frame_at_ticks(cfg, song_ticks)
+        if gen_transform.frame_at_ticks(cfg, int((sec + 0.04) * F_CLK // SONG_DIV)) != \
+                gen_transform.frame_at_ticks(cfg, int(sec * F_CLK // SONG_DIV)):
+            print('PIXEL_CHECK t=%.3fs is too close to a frame step; choose another time' % sec)
+            return False
+        field, _, _ = gen_transform.recon_frame(cfg, q, fr, bs)
+        ref_pair = [gen_transform.render_vga(cfg, field, False, odd) for odd in (0, 1)]
 
-        mismatches = 0
+        best_mismatches = None
         rgb_err = 0
-        for y in range(HEIGHT):
-            rr = ref_rows[y]
-            row_off = y * WIDTH * 3
-            for x in range(WIDTH):
-                idx = row_off + x * 3
-                r = raw[idx]
-                g = raw[idx + 1]
-                b = raw[idx + 2]
-                if r != g or g != b:
-                    rgb_err += 1
-                if r != rr[x]:
-                    mismatches += 1
+        for parity, ref_rows in enumerate(ref_pair):
+            mm = 0
+            re = 0
+            for y in range(HEIGHT):
+                rr = ref_rows[y]
+                row_off = y * WIDTH * 3
+                for x in range(WIDTH):
+                    idx = row_off + x * 3
+                    r = raw[idx]
+                    g = raw[idx + 1]
+                    b = raw[idx + 2]
+                    if parity == 0 and (r != g or g != b):
+                        re += 1
+                    if r != rr[x]:
+                        mm += 1
+            if parity == 0:
+                rgb_err = re
+            if best_mismatches is None or mm < best_mismatches:
+                best_mismatches = mm
+        mismatches = best_mismatches
 
         total_mismatches += mismatches
         total_rgb_err += rgb_err
         total_pixels += WIDTH * HEIGHT
-        print('PIXEL_CHECK t=%.1fs kf=%d mismatches=%d rgb_err=%d path=%s' % (
-            sec, kf_idx, mismatches, rgb_err, path
+        print('PIXEL_CHECK t=%.3fs variant=%s frame=%d mismatches=%d rgb_err=%d path=%s' % (
+            sec, cfg['name'], fr, mismatches, rgb_err, path
         ))
 
     print('PIXEL_CHECK_SUMMARY: frames=%d pixels=%d total_mismatches=%d total_rgb_err=%d' % (
@@ -82,7 +93,7 @@ def probe_json(path):
     return json.loads(out.decode('utf-8'))
 
 
-def check_media(mp4_path, wav_path, preview_path):
+def check_media(mp4_path, wav_path, preview_path, min_dur=219.0, preview_dur=10.0):
     ok = True
     mp4 = probe_json(mp4_path)
     v_stream = next(s for s in mp4['streams'] if s['codec_type'] == 'video')
@@ -100,7 +111,7 @@ def check_media(mp4_path, wav_path, preview_path):
         a_stream['channels'], a_dur
     ))
     print('AV_DURATION_DIFF: %.3fs' % diff_s)
-    if v_dur < 219.0 or a_dur < 219.0 or diff_s > 0.25:
+    if v_dur < min_dur or a_dur < min_dur or diff_s > 0.25:
         ok = False
 
     if wav_path:
@@ -117,7 +128,7 @@ def check_media(mp4_path, wav_path, preview_path):
         prev = probe_json(preview_path)
         p_dur = float(prev['format']['duration'])
         print('PREVIEW_MP4: duration=%.3fs' % p_dur)
-        if abs(p_dur - 10.0) > 0.5:
+        if abs(p_dur - preview_dur) > 0.5:
             ok = False
 
     print('MEDIA_CHECK_RESULT: %s' % ('PASS' if ok else 'FAIL'))
@@ -130,13 +141,15 @@ def main():
     parser.add_argument('--media', default='')
     parser.add_argument('--wav', default='')
     parser.add_argument('--preview', default='')
+    parser.add_argument('--min-duration', type=float, default=219.0)
+    parser.add_argument('--preview-duration', type=float, default=10.0)
     args = parser.parse_args()
 
     ok = True
     if args.check_frame:
         ok = check_frames(args.check_frame) and ok
     if args.media:
-        ok = check_media(args.media, args.wav, args.preview) and ok
+        ok = check_media(args.media, args.wav, args.preview, args.min_duration, args.preview_duration) and ok
     return 0 if ok else 1
 
 

@@ -7,8 +7,11 @@
  *
  * Pinout:
  *   ui_in[0]   : pause (1 = freeze song and video; VGA sync continues)
+ *   ui_in[1]   : hard edges (0 = smooth dithered edges, 1 = hard black/white)
+ *   ui_in[2]   : audio mode (0 = TT03 square wave, 1 = 25% pulse with a
+ *                per-note decay through a sigma-delta DAC)
  *   uo_out     : Tiny VGA PMOD {HSYNC, B0, G0, R0, VSYNC, B1, G1, R1}
- *   uio_out[7] : 1-bit audio square wave (TT Audio PMOD convention)
+ *   uio_out[7] : 1-bit audio (TT Audio PMOD convention)
  *   uio_out[6] : inverted audio (differential piezo/speaker)
  */
 
@@ -27,7 +30,8 @@ module tt_um_pcider_bad_apple_vga #(
     input  wire       rst_n     // active-low synchronous reset
 );
 
-  wire pause = ui_in[0];
+  wire pause      = ui_in[0];
+  wire hard_edges = ui_in[1];
 
   // Single-clock 12 kHz enable divider: 25,175,000 / 2098 = 11,999.523 Hz (-0.0040% error)
   reg [11:0] song_div;
@@ -48,12 +52,20 @@ module tt_um_pcider_bad_apple_vga #(
   // Song player (shadow1229/tt03-bad-apple with clock enable)
   wire [7:0] player_out;
   wire       song_wrap;
+  wire       note_start;
+  wire       env_tick;
+  wire [7:0] tone_count;
+  wire [7:0] tone_period;
 
   shadow1229_player player_i (
-      .io_in    ({6'b0, ~rst_n, clk}),
-      .ce       (song_en),
-      .io_out   (player_out),
-      .song_wrap(song_wrap)
+      .io_in      ({6'b0, ~rst_n, clk}),
+      .ce         (song_en),
+      .io_out     (player_out),
+      .song_wrap  (song_wrap),
+      .note_start (note_start),
+      .env_tick   (env_tick),
+      .tone_count (tone_count),
+      .tone_period(tone_period)
   );
 
   // VGA 640x480 @ 60 Hz sync generator (never paused)
@@ -74,33 +86,49 @@ module tt_um_pcider_bad_apple_vga #(
   );
 
   // Racing-the-beam video engine synchronized to song_en
-  wire px_out;
-  wire hsync_out;
-  wire vsync_out;
+  wire [1:0] px_out;
+  wire       hsync_out;
+  wire       vsync_out;
 
   video_core video_core_i (
-      .clk      (clk),
-      .rst_n    (rst_n),
-      .song_en  (song_en),
-      .song_wrap(song_wrap),
-      .hx       (hx),
-      .vy       (vy),
-      .hsync_in (vga_hsync),
-      .vsync_in (vga_vsync),
-      .active_in(vga_active),
-      .px_out   (px_out),
-      .hsync_out(hsync_out),
-      .vsync_out(vsync_out)
+      .clk       (clk),
+      .rst_n     (rst_n),
+      .song_en   (song_en),
+      .song_wrap (song_wrap),
+      .hard_edges(hard_edges),
+      .hx        (hx),
+      .vy        (vy),
+      .hsync_in  (vga_hsync),
+      .vsync_in  (vga_vsync),
+      .active_in (vga_active),
+      .px_out    (px_out),
+      .hsync_out (hsync_out),
+      .vsync_out (vsync_out)
   );
 
   // Tiny VGA PMOD: uo[0]=R1, [1]=G1, [2]=B1, [3]=VSYNC, [4]=R0, [5]=G0, [6]=B0, [7]=HSYNC
-  assign uo_out  = {hsync_out, px_out, px_out, px_out, vsync_out, px_out, px_out, px_out};
+  assign uo_out  = {hsync_out, px_out[0], px_out[0], px_out[0], vsync_out, px_out[1], px_out[1], px_out[1]};
+
+  // Audio mode switch: TT03 square (ui[2] = 0) or enhanced synth (ui[2] = 1)
+  wire audio;
+
+  audio_synth audio_synth_i (
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .mode_in    (ui_in[2]),
+      .speaker    (player_out[0]),
+      .tone_count (tone_count),
+      .tone_period(tone_period),
+      .note_start (note_start),
+      .env_tick   (env_tick),
+      .audio      (audio)
+  );
 
   // Differential 1-bit audio on uio[7] (+) and uio[6] (-)
-  assign uio_out = {player_out[0], ~player_out[0], 6'b000000};
+  assign uio_out = {audio, ~audio, 6'b000000};
   assign uio_oe  = 8'b1100_0000;
 
-  wire _unused = &{ena, ui_in[7:1], uio_in, player_out[7:1], 1'b0};
+  wire _unused = &{ena, ui_in[7:3], uio_in, player_out[7:1], 1'b0};
 
 endmodule
 
