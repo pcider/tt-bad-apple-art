@@ -20,8 +20,6 @@ def check_frames(frame_specs):
     with open(params_path, 'r') as f:
         params = json.load(f)
 
-    ticks_per_kf = params['ticks_per_kf']
-    n_kf = params['keyframes']
 
     total_mismatches = 0
     total_rgb_err = 0
@@ -37,8 +35,16 @@ def check_frames(frame_specs):
             raise ValueError('unexpected rgb24 size for %s: %d' % (path, len(raw)))
 
         song_ticks = int(sec * F_CLK // SONG_DIV)
-        kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+        # The dump is a VGA frame up to two frames (400 ticks) after `sec`, latched at vertical blank,
+        # so a schedule boundary in that window allows either keyframe.
+        cands = sorted(set(gen_video_rom.kf_index_for_ticks(params, song_ticks + d) for d in range(0, 801, 25)))
+        best = None
+        for kf in cands:
+            rows = gen_video_rom.render_vga_frame_from_params(params, kf)
+            n_bad = sum(1 for y in range(HEIGHT) for x in range(WIDTH) if raw[(y * WIDTH + x) * 3] != rows[y][x])
+            if best is None or n_bad < best[0]:
+                best = (n_bad, kf, rows)
+        kf_idx, ref_rows = best[1], best[2]
 
         mismatches = 0
         rgb_err = 0

@@ -16,6 +16,20 @@ BYTES_PER_FRAME = (SRC_W * SRC_H) // 8
 VGA_W = 640
 VGA_H = 480
 
+# Cut-timed schedule.  A moment is 1/30 s; the song enable is 25,175,000 / 2098 Hz.
+# moment_mode 'exact': moment k starts at song tick floor(k * MOMENT_NUM / MOMENT_DEN)
+# (src/video_core.v reproduces this with a 50/3147 phase accumulator), boundaries fire
+# LEAD_TICKS['exact'] = 300 ticks early.  moment_mode 'p400': a plain 400-tick moment
+# prescaler, boundaries fire 350 ticks early; the prescaler drifts 104 ticks over the song,
+# so the effective lead runs from 350 down to 246 ticks, inside the 201..398 window where
+# the vy 522 picture latch (up to one VGA frame = 201 ticks late) still shows every moment
+# k's scheduled picture at t = k/30 s.  Both modes put the same picture on screen.
+N_MOMENTS = 6572
+MOMENT_NUM = 1258750
+MOMENT_DEN = 3147
+LEAD_TICKS = {'exact': 300, 'p400': 350}
+DUR_BITS = 9
+
 # Full ROM at SIZE=100: Strategy 5, 32x24 effective (16x12 coarse), 204 keyframes; default SIZE=52 (106) is what routes
 BASE_KEYFRAMES_BY_RES = {
     (24, 18): 320,
@@ -305,6 +319,69 @@ def evaluate_strategy3b(raw, n_src, w_hi, h_hi, n_kf, n_bands):
     }
 
 
+def moment_start_tick(k):
+    return (int(k) * MOMENT_NUM) // MOMENT_DEN
+
+
+def moment_for_tick(tick):
+    # Largest k with moment_start_tick(k) <= tick
+    return ((int(tick) + 1) * MOMENT_DEN - 1) // MOMENT_NUM
+
+
+def moment_mode(params):
+    return params.get('moment_mode', 'exact')
+
+
+def rtl_moment_for_tick(params, tick):
+    # Moment counter of src/video_core.v after `tick` song ticks (boundaries lead ticks early)
+    mode = moment_mode(params)
+    if mode == 'p400':
+        return (int(tick) + LEAD_TICKS[mode]) // 400
+    return moment_for_tick(int(tick) + LEAD_TICKS[mode])
+
+
+def rtl_tick_of_moment(params, k):
+    # Song tick at which src/video_core.v enters moment k
+    mode = moment_mode(params)
+    if mode == 'p400':
+        return max(0, 400 * int(k) - LEAD_TICKS[mode])
+    return max(0, moment_start_tick(k) - LEAD_TICKS[mode])
+
+
+def durations_for_params(params):
+    # Per-segment duration in 1/30 s moments; evenly spread when no schedule is given
+    d = params.get('durations_moments')
+    if d:
+        return [int(x) for x in d]
+    n = params['keyframes']
+    edges = [(k * N_MOMENTS) // n for k in range(n + 1)]
+    return [edges[k + 1] - edges[k] for k in range(n)]
+
+
+def frame_ids_for_params(params):
+    ids = params.get('frame_ids')
+    if ids:
+        return [int(x) for x in ids]
+    return list(range(len(durations_for_params(params))))
+
+
+def segment_for_ticks(params, song_ticks):
+    # Segment register of src/video_core.v after `song_ticks` song ticks
+    k = rtl_moment_for_tick(params, max(0, int(song_ticks)))
+    acc = 0
+    durs = durations_for_params(params)
+    for j, d in enumerate(durs):
+        acc += d
+        if k < acc:
+            return j
+    return len(durs) - 1
+
+
+def kf_index_for_ticks(params, song_ticks):
+    # Stored picture shown after `song_ticks` song ticks (before the vy 522 latch)
+    return frame_ids_for_params(params)[segment_for_ticks(params, song_ticks)]
+
+
 def emit_strategy5_verilog(out_path, kf_lo, params):
     w_lo = params['coarse_width']
     h_lo = params['coarse_height']
@@ -312,6 +389,11 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
     kfb = max(1, (n_kf - 1).bit_length())
     yb = max(1, (h_lo - 1).bit_length())
     ab = kfb + yb
+    durs = durations_for_params(params)
+    fids = frame_ids_for_params(params)
+    n_seg = len(durs)
+    if n_seg > 512 or max(durs) > (1 << DUR_BITS) or min(durs) < 1 or sum(durs) != N_MOMENTS:
+        raise ValueError('schedule out of range')
 
     lines = [
         '/*',
@@ -320,9 +402,10 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         ' * Effective resolution: %dx%d (coarse %dx%d), %d keyframes (%.3f fps).' % (
             params['eff_width'], params['eff_height'], w_lo, h_lo, n_kf, params['fps']
         ),
-        ' * Full 219.07s time-averaged accuracy: %.2f%% | Static KF accuracy: %.2f%%.' % (
-            params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
-        ),
+        ' * Cut-timed schedule: %d segments, durations in 1/30 s moments (%d-bit),' % (
+            len(durs), DUR_BITS),
+        ' * moment mode %s, boundaries fired %d song ticks early for the vy 522 latch.' % (
+            moment_mode(params), LEAD_TICKS[moment_mode(params)]),
         ' * SPDX-License-Identifier: Apache-2.0',
         ' */',
         '',
@@ -331,7 +414,8 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         'module video_rom_cfg (',
         '    output wire [8:0]  n_kf_m1,',
         '    output wire [8:0]  kf_mask,',
-        '    output wire [15:0] ticks_per_kf_m1,',
+        '    output wire [8:0]  n_seg_m1,',
+        '    output wire        exact_moments,',
         '    output wire [4:0]  w_lo_m1,',
         '    output wire [4:0]  h_lo_m1,',
         '    output wire [31:0] w_mask,',
@@ -343,7 +427,8 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         ');',
         '    assign n_kf_m1         = 9\'d%d;' % (n_kf - 1),
         '    assign kf_mask         = 9\'h%03x;' % ((1 << kfb) - 1),
-        '    assign ticks_per_kf_m1 = 16\'d%d;' % (params['ticks_per_kf'] - 1),
+        '    assign n_seg_m1        = 9\'d%d;' % (n_seg - 1),
+        '    assign exact_moments   = 1\'b%d;' % (1 if moment_mode(params) == 'exact' else 0),
         '    assign w_lo_m1         = 5\'d%d;' % (w_lo - 1),
         '    assign h_lo_m1         = 5\'d%d;' % (h_lo - 1),
         '    assign w_mask          = 32\'h%08x;' % ((1 << w_lo) - 1),
@@ -395,6 +480,38 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         lines.append('    wire _unused = &{%s, 1\'b0};' % ', '.join(unused_parts))
 
     lines.extend([
+        'endmodule',
+        '',
+        '// Segment schedule: stored picture and duration in 1/30 s moments per segment',
+        'module video_sched (',
+        '    input  wire [8:0] seg,',
+        '    output wire [8:0] frame,',
+        '    output wire [%d:0] dur_m1' % (DUR_BITS - 1),
+        ');',
+        '    reg [%d:0] d;' % (DUR_BITS - 1),
+    ])
+    reuse = fids != list(range(n_seg))
+    if reuse:
+        lines.append('    reg [8:0] f;')
+    lines.extend([
+        '',
+        '    always @(*) begin',
+        '        case (seg)',
+    ])
+    for j, u in enumerate(durs):
+        if reuse:
+            lines.append('            9\'d%d: begin d = %d\'d%d; f = 9\'d%d; end' % (j, DUR_BITS, u - 1, fids[j]))
+        else:
+            lines.append('            9\'d%d: d = %d\'d%d;' % (j, DUR_BITS, u - 1))
+    if reuse:
+        lines.append('            default: begin d = %d\'bx; f = 9\'bx; end' % DUR_BITS)
+    else:
+        lines.append('            default: d = %d\'bx;' % DUR_BITS)
+    lines.extend([
+        '        endcase',
+        '    end',
+        '    assign dur_m1 = d;',
+        '    assign frame  = %s;' % ('f' if reuse else 'seg'),
         'endmodule',
         '',
         '`default_nettype wire',
@@ -508,6 +625,10 @@ def parse_args(argv):
                    help='Keyframe selection mode for Strategy 5')
     p.add_argument('--bands', type=int, default=8,
                    help='Number of horizontal bands for Strategy 3b')
+    p.add_argument('--moments', choices=['exact', 'p400'], default='exact',
+                   help='Moment time base: exact (phase accumulator, lead 300) or p400 (400-tick prescaler, lead 350)')
+    p.add_argument('--schedule', default='',
+                   help='Cut-timed schedule JSON (coarse_rows, durations_moments, optional frame_ids)')
     return p.parse_args(argv)
 
 
@@ -521,7 +642,14 @@ def main(argv=None):
     if (w_hi % 2) != 0 or (h_hi % 2) != 0:
         raise ValueError('effective resolution must be even')
 
-    raw, n_src = load_source_frames(args.input)
+    sch = None
+    if args.schedule:
+        with open(args.schedule) as f:
+            sch = json.load(f)
+        raw, n_src = None, int(sch.get('source_frames', 6562))
+        args.keyframes = len(sch['coarse_rows'])
+    else:
+        raw, n_src = load_source_frames(args.input)
 
     if args.keyframes > 0:
         n_kf = args.keyframes
@@ -560,7 +688,24 @@ def main(argv=None):
         'source_frames': n_src,
     }
 
-    if args.strategy == '5':
+    if sch is not None:
+        kf_lo = [list(r) for r in sch['coarse_rows']]
+        params['schedule'] = os.path.basename(args.schedule)
+        params['durations_moments'] = [int(x) for x in sch['durations_moments']]
+        if sch.get('frame_ids'):
+            params['frame_ids'] = [int(x) for x in sch['frame_ids']]
+        params['segments'] = len(params['durations_moments'])
+        params['moment_mode'] = args.moments
+        params['lead_ticks'] = LEAD_TICKS[args.moments]
+        params.pop('ticks_per_kf', None)
+        st = sch.get('stats', {})
+        params.update({'time_avg_accuracy_pct': float(st.get('mean', 0.0)),
+                       'static_kf_accuracy_pct': float(st.get('mean', 0.0)),
+                       'accuracy_moments': st})
+        emit_strategy5_verilog(args.out_verilog, kf_lo, params)
+        params_json = dict(params)
+        params_json['coarse_rows'] = kf_lo
+    elif args.strategy == '5':
         kf_lo, _, metrics = build_strategy5_keyframes(
             raw, n_src, w_hi, h_hi, n_kf, args.select
         )
@@ -585,8 +730,10 @@ def main(argv=None):
     print('Strategy %s | %dx%d eff (%dx%d coarse) | %d kf (%.3f fps) | SIZE=%d' % (
         params['strategy'], w_hi, h_hi, w_hi // 2, h_hi // 2, n_kf, fps, args.size
     ))
-    print('VGA %dx%d scale=%dx offset=(%d,%d) | ticks_per_kf=%d' % (
-        disp_w, disp_h, scale, x_off, y_off, ticks_per_kf
+    print('VGA %dx%d scale=%dx offset=(%d,%d) | %s' % (
+        disp_w, disp_h, scale, x_off, y_off,
+        ('%d segments, moment mode %s' % (params['segments'], params['moment_mode'])) if sch is not None
+        else 'ticks_per_kf=%d' % ticks_per_kf
     ))
     print('Time-averaged accuracy (219.07s): %.3f%% | Static KF accuracy: %.3f%%' % (
         params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']

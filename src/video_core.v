@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Strategy 5 racing-the-beam video engine:
- * - Derives keyframe index directly from the 12 kHz song clock enable.
+ * - Cut-timed schedule: each segment shows one stored keyframe for a duration
+ *   in 1/30 s moments (generated video_sched), locked to the 12 kHz song enable.
  * - Reads one coarse row at a time from video_rom into registered row buffers
  *   (row_cur, row_nb), keeping ROM timing isolated to a single clock period.
  * - Applies symmetric 4-neighbor Scale2x/EPX corner rounding and scales to
@@ -30,7 +31,8 @@ module video_core (
   // Parameters exported as constant wires by the generated video_rom.v
   wire [8:0]  n_kf_m1;
   wire [8:0]  kf_mask;
-  wire [15:0] ticks_per_kf_m1;
+  wire [8:0]  n_seg_m1;
+  wire        exact_moments;
   wire [4:0]  w_lo_m1;
   wire [4:0]  h_lo_m1;
   wire [31:0] w_mask;
@@ -43,7 +45,8 @@ module video_core (
   video_rom_cfg cfg_i (
       .n_kf_m1        (n_kf_m1),
       .kf_mask        (kf_mask),
-      .ticks_per_kf_m1(ticks_per_kf_m1),
+      .n_seg_m1       (n_seg_m1),
+      .exact_moments  (exact_moments),
       .w_lo_m1        (w_lo_m1),
       .h_lo_m1        (h_lo_m1),
       .w_mask         (w_mask),
@@ -54,9 +57,32 @@ module video_core (
       .y_end          (y_end)
   );
 
-  // Song-locked video time base (freezes whenever song_en is gated by pause)
-  reg [15:0] kf_tick;
-  reg [8:0]  kf_song;
+  // Song-locked cut-timed schedule (freezes whenever song_en is gated by pause).
+  // Each segment lasts dur_m1 + 1 moments of 1/30 s and shows stored picture kf_song.
+  // exact_moments = 1: a moment is 399 or 400 song ticks, the 12-bit phase accumulator
+  // makes moment k start at song tick floor(k * 1258750 / 3147) exactly.
+  // exact_moments = 0: plain 400-tick moments (the phase logic is optimised away).
+  reg [8:0]  seg;
+  wire [8:0] kf_song;
+  wire [8:0] dur_m1;
+  reg [8:0]  moment_tick;
+  reg [8:0]  unit_tick;
+  reg [11:0] phase;
+
+  // Segment boundaries fire lead_ticks song ticks early: the vy 522 latch below shows
+  // a change 0.1 to 16.8 ms (up to 201 ticks) late, so the new picture is on screen by
+  // its moment.  The 400-tick prescaler drifts 104 ticks late over the song, so it
+  // starts with a 350-tick lead (350 down to 246, inside the working 201..398 window).
+  wire [8:0] lead_ticks = exact_moments ? 9'd300 : 9'd350;
+
+  wire       moment_short = exact_moments && (phase < 12'd50);
+  wire [8:0] moment_last  = moment_short ? 9'd398 : 9'd399;
+
+  video_sched sched_i (
+      .seg   (seg),
+      .frame (kf_song),
+      .dur_m1(dur_m1)
+  );
 
   // Tear-free keyframe index latched once per VGA frame during vertical blank
   reg [8:0]  rom_kf;
@@ -103,8 +129,10 @@ module video_core (
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      kf_tick   <= 16'd0;
-      kf_song   <= 9'd0;
+      seg         <= 9'd0;
+      moment_tick <= lead_ticks;
+      unit_tick   <= 9'd0;
+      phase       <= 12'd0;
       rom_kf    <= 9'd0;
       rom_y     <= 5'd0;
       row_cur   <= 32'd0;
@@ -117,18 +145,26 @@ module video_core (
       hsync_out <= 1'b1;
       vsync_out <= 1'b1;
     end else begin
-      // 1. Song-locked keyframe progression
+      // 1. Song-locked segment progression in 1/30 s moments
       if (song_wrap) begin
-        kf_tick <= 16'd0;
-        kf_song <= 9'd0;
+        seg         <= 9'd0;
+        moment_tick <= lead_ticks;
+        unit_tick   <= 9'd0;
+        phase       <= 12'd0;
       end else if (song_en) begin
-        if (kf_tick == ticks_per_kf_m1) begin
-          kf_tick <= 16'd0;
-          if (kf_song < n_kf_m1) begin
-            kf_song <= (kf_song + 9'd1) & kf_mask;
+        if (moment_tick == moment_last) begin
+          moment_tick <= 9'd0;
+          phase <= moment_short ? (phase + 12'd3097) : (phase - 12'd50);
+          if (unit_tick == dur_m1) begin
+            unit_tick <= 9'd0;
+            if (seg < n_seg_m1) begin
+              seg <= seg + 9'd1;
+            end
+          end else begin
+            unit_tick <= unit_tick + 9'd1;
           end
         end else begin
-          kf_tick <= kf_tick + 16'd1;
+          moment_tick <= moment_tick + 9'd1;
         end
       end
 

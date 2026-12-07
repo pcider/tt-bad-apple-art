@@ -1,13 +1,12 @@
 `default_nettype none
 `timescale 1ns / 1ps
 
-// Fast video verification testbench:
-// Uses SONG_DIV_MAX=0 (1 clock = 1 song tick at 12 kHz) to advance quickly
-// through the 219 s song time base to four iconic moments, asserts pause
-// (ui_in[0]=1) to freeze song + video, waits for vertical blanking so the
-// frame latches tear-free, and dumps each 640x480 active frame from uo_out
-// to raw binary files in test/out/ for PNG conversion and pixel-exact
-// comparison against tools/gen_video_rom.py.
+// Video verification testbench for the cut-timed keyframe schedule (Scale2x picture).
+// SONG_DIV_MAX=0 makes one clock equal one 12 kHz song tick.  test/make_cases.py
+// writes test/out/cases.txt ("ticks expected_seg expected_frame"); the bench
+// advances to each tick, pauses, waits for vertical blanking so the tear-free
+// latches have taken the frozen segment, and dumps a 640x480 active frame to
+// test/out/.  It also records the segment and frame the RTL reached.
 module tb_video;
 
   reg clk = 1'b0;
@@ -34,6 +33,15 @@ module tb_video;
 
   integer cur_ticks;
   integer rgb_err;
+  integer mism;
+  integer cfd;
+  integer rfd;
+  integer ofd;
+  integer r;
+  integer target;
+  integer exp_seg;
+  integer exp_frame;
+  reg [255:0] fname;
 
   task advance_song_ticks;
     input integer target_ticks;
@@ -43,33 +51,28 @@ module tb_video;
         @(posedge clk);
         cur_ticks = cur_ticks + 1;
       end
-      ui_in[0] = 1'b1; // Freeze song + video while capturing frame
+      ui_in[0] = 1'b1; // freeze song + video while capturing
     end
   endtask
 
   task capture_frame;
-    input [255:0] fname;
-    integer fd;
+    input [255:0] fname_in;
     integer x;
     integer y;
     reg [7:0] uo_s;
     reg [7:0] px_byte;
     begin
-      // Wait for VSYNC falling edge, then wait for start of active frame (vy==0, hx==0)
       @(posedge clk);
       while (dut.vga_sync_i.vy != 10'd520 || dut.vga_sync_i.hx != 10'd0) begin
         @(posedge clk);
       end
-      // Now vy==520, hx==0; vy==522 will latch rom_kf and preload row 0.
-      // Wait until vy==0, hx==0 is sampled on posedge (so NBA just updated uo_out for (0,0)).
       while (dut.vga_sync_i.vy != 10'd0 || dut.vga_sync_i.hx != 10'd0) begin
         @(posedge clk);
       end
-      // Now the posedge where hx==0 just happened; wait #1 for registered uo_out of (0,0)!
 
-      fd = $fopen(fname, "wb");
-      if (fd == 0) begin
-        $display("ERROR: failed to open %0s", fname);
+      rfd = $fopen(fname_in, "wb");
+      if (rfd == 0) begin
+        $display("ERROR: failed to open %0s", fname_in);
         $finish;
       end
 
@@ -80,42 +83,67 @@ module tb_video;
           if ((uo_s & 8'h77) != 8'h00 && (uo_s & 8'h77) != 8'h77)
             rgb_err = rgb_err + 1;
           px_byte = uo_s[0] ? 8'hFF : 8'h00;
-          $fwrite(fd, "%c", px_byte);
+          $fwrite(rfd, "%c", px_byte);
           @(posedge clk);
         end
-        // Skip horizontal blanking (800 - 640 = 160 cycles)
         repeat (160) @(posedge clk);
       end
-
-      $fclose(fd);
-      $display("CAPTURED %0s at song_ticks=%0d (kf_song=%0d, rom_kf=%0d)",
-               fname, cur_ticks, dut.video_core_i.kf_song, dut.video_core_i.rom_kf);
+      $fclose(rfd);
     end
   endtask
 
   initial begin
     cur_ticks = 0;
     rgb_err = 0;
+    mism = 0;
     rst_n = 1'b0;
     ui_in = 8'b0;
     repeat (10) @(posedge clk);
     rst_n = 1'b1;
 
-    // Capture 4 iconic song times: 14s (168k ticks), 29s (348k), 60s (720k), 121s (1452k)
-    advance_song_ticks(168000);
-    capture_frame("test/out/frame_014s.raw");
+    cfd = $fopen("test/out/cases.txt", "r");
+    if (cfd == 0) begin
+      $display("ERROR: missing test/out/cases.txt (run test/make_cases.py)");
+      $finish;
+    end
+    ofd = $fopen("test/out/observed.txt", "w");
+    if (ofd == 0) begin
+      $display("ERROR: cannot write test/out/observed.txt");
+      $finish;
+    end
 
-    advance_song_ticks(348000);
-    capture_frame("test/out/frame_029s.raw");
+    r = $fscanf(cfd, "%d %d %d\n", target, exp_seg, exp_frame);
+    while (r == 3) begin
+      advance_song_ticks(target);
+      $sformat(fname, "test/out/t%0d.raw", target);
+      capture_frame(fname);
+      $display("CAPTURED t%0d seg=%0d frame=%0d rom_kf=%0d expected_seg=%0d expected_frame=%0d",
+               target, dut.video_core_i.seg, dut.video_core_i.kf_song,
+               dut.video_core_i.rom_kf, exp_seg, exp_frame);
+      $fwrite(ofd, "%0d %0d %0d %0d\n", target, dut.video_core_i.seg,
+              dut.video_core_i.kf_song, dut.video_core_i.rom_kf);
+      if (dut.video_core_i.seg !== exp_seg[8:0]) begin
+        mism = mism + 1;
+        $display("SEG_MISMATCH t%0d got %0d expected %0d", target,
+                 dut.video_core_i.seg, exp_seg);
+      end
+      if (dut.video_core_i.kf_song !== exp_frame[8:0]) begin
+        mism = mism + 1;
+        $display("FRAME_MISMATCH t%0d got %0d expected %0d", target,
+                 dut.video_core_i.kf_song, exp_frame);
+      end
+      if (dut.video_core_i.rom_kf !== exp_frame[8:0]) begin
+        mism = mism + 1;
+        $display("LATCH_MISMATCH t%0d got %0d expected %0d", target,
+                 dut.video_core_i.rom_kf, exp_frame);
+      end
+      r = $fscanf(cfd, "%d %d %d\n", target, exp_seg, exp_frame);
+    end
+    $fclose(cfd);
+    $fclose(ofd);
 
-    advance_song_ticks(720000);
-    capture_frame("test/out/frame_060s.raw");
-
-    advance_song_ticks(1452000);
-    capture_frame("test/out/frame_121s.raw");
-
-    $display("TB_VIDEO: rgb_err=%0d", rgb_err);
-    if (rgb_err == 0)
+    $display("TB_VIDEO: rgb_err=%0d mismatches=%0d", rgb_err, mism);
+    if (rgb_err == 0 && mism == 0)
       $display("TB_VIDEO: DONE");
     else
       $display("TB_VIDEO: FAIL");
