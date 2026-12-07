@@ -90,6 +90,12 @@ For an add-on synth the player also exports `note_start` (one-tick strobe, with 
 
 The layout carries 575 small Bad Apple!! frames (32x24 pixels at a 0.40 um pitch, as film strips) drawn in Metal4 after place and route. The art pixels are floating metal placed only where they keep the GF180 spacing (0.30 um) from every routed Metal4 wire, via and power stripe, so routing and timing are untouched; the chip's own vertical Metal4 wiring shows through the art. The project is therefore submitted as a custom GDS (`gds/`, `lef/`, `gl/` from the same build, `.github/workflows/gds.yaml` uses `tt-gds-action/custom_gds`).
 
+![The tile's Metal4 read back from the GDS: the chip's own Metal4 wiring and power stripes in grey, the floating art in gold](art_tile.png)
+
+![The 575 art frames in film order, exactly as they are in the GDS: the dark slots are where the art keeps clear of the chip's wires](art_flipbook.gif)
+
+Both pictures are read back out of the submitted GDS, not drawn from the video. To regenerate them, run `python3 tools/art_viewer.py` (Python 3 standard library only; the frame positions come from `docs/art_frames.json`). The PDF datasheet shows only the first frame of the flipbook.
+
 Checked before submission: Tiny Tapeout precheck 13/13 on the final GDS (including the full KLayout GF180 DRC), and LVS extracted from the final GDS (not the DEF) against the powered netlist: circuits match uniquely.
 
 ## Credits
