@@ -16,7 +16,7 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 - **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**, transform coded (after the transform study, `transform-study/REPORT.md`):
   - Stores **256 real frames** over the 219.07 s song (`1.17 fps`, a new picture every 0.86 s). Each frame is a whole-frame shift-add DCT with 6 horizontal x 4 vertical modes on a power-of-two basis (values in `-4, -2, -1, 0, 1, 2, 4`, so every product is a shift), and every 2 consecutive frames are a 2-point Walsh-Hadamard transform (sum and difference) of those coefficients. `video_rom.v` holds 128 pairs x 2 x 24 = 6,144 coefficients as 3-bit sign-magnitude values; 82% are zero and only the 1,097 non-zero ones are listed, so the table synthesises as a sparse sum of products with low fanout.
   - Races the beam with no frame buffer and no multipliers. In the horizontal blank before each row of 10x10-pixel cells (a 64x48 grid), one shared adder sums `c * psi_v(y) * wht(t) << s(u, v)` over the temporal and vertical modes into six horizontal weights `R[0..5]`; during the line the same adder evaluates `sum_u R[u] * phi_u(x)` for the next cell, one mode per clock. The basis tables are folded at half width with a sign flip for odd modes.
-  - **Grey (`ui[1] = 0`, default)**: the sum, clipped to a 0..12 ramp, is drawn with a 2x2 Bayer ordered dither inverted on alternate frames (`t -> 3 - t`) over the 4 grey levels of the Tiny VGA PMOD. **Hard (`ui[1] = 1`)**: the sum is thresholded at zero to pure black and white, which gives the crispest silhouettes.
+  - **Hard (`ui[1] = 0`, default)**: the sum is thresholded at zero to pure black and white. **Grey (`ui[1] = 1`)**: the sum, clipped to a 0..12 ramp, is drawn with a 2x2 Bayer ordered dither inverted on alternate frames (`t -> 3 - t`) over the 4 grey levels of the Tiny VGA PMOD.
   - The frame counter advances strictly on the 12 kHz song enable (`10,269` ticks per frame) and the decoder latches the frame number in vertical blank, so frames never tear and audio and video pause and restart together.
   - `R` is 6 bits and the adder 8 bits, the narrowest widths that are exact for this ROM on every frame (`tools/gen_transform.py check L2e`).
   - Accuracy: every stored frame matches its own source frames on at least 80% of pixels; against the source at every displayed moment (80x60, 55 to 80 s of the song) the picture matches on 83.0% of pixels on average (the same as 106 classic keyframes) and stays above 71.8% for 90% of the time, with a new picture 2.4 times as often.
@@ -26,7 +26,7 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 | Pin | Direction | Function |
 |---|---|---|
 | `ui[0]` | Input | `pause` (1 freezes song and video together; VGA sync keeps running) |
-| `ui[1]` | Input | `hard black/white` (0 = dithered 4-level grey, 1 = hard black/white threshold) |
+| `ui[1]` | Input | `dither enable` (0 = hard black/white threshold, 1 = dithered 4-level grey) |
 | `ui[2]` | Input | `audio mode` (0 = TT03 square wave, 1 = 25% pulse with per-note decay through a 25.175 MHz sigma-delta DAC) |
 | `ui[7:3]` | Input | Unused |
 | `uo[0]` | Output | Tiny VGA `R1` |
@@ -41,14 +41,14 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 | `uio[6]` | Output | Inverted 1-bit audio (`audio -`, differential piezo/speaker) |
 | `uio[5:0]` | Input (Hi-Z) | Unused (`uio_oe = 8'b1100_0000`) |
 
-The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LSB colour bits (`R0, G0, B0`) are driven identically, producing 4-level greyscale with 2x2 frame-inverted Bayer dithering in smooth mode (`ui[1] = 0`) or pure black-and-white silhouettes in hard mode (`ui[1] = 1`).
+The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LSB colour bits (`R0, G0, B0`) are driven identically, producing 4-level greyscale with 2x2 frame-inverted Bayer dithering in smooth mode (`ui[1] = 1`) or pure black-and-white silhouettes in hard mode (`ui[1] = 0`).
 
 ## How to test
 
 1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
 2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
 3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, `ui[1] = 0`, and `ui[2] = 0` (TT03 square wave) or `ui[2] = 1` (enhanced 25% pulse + decay + sigma-delta DAC), and release `rst_n`.
-4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between dithered grey (0) and hard black and white (1); toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
+4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch from hard black and white to dithered grey; toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
 
 ## External hardware
 

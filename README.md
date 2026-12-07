@@ -10,14 +10,14 @@ A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple
 ## How it works
 
 - **Song:** shadow1229's TT03 Bad Apple player, rewritten lean: the same 12 kHz bitstream, checked tick for tick against the original Verilog, from 33 flip-flops instead of 175 (about 9,600 um2 of cells instead of 22,900). The melody is 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop), driven differentially on `uio[7]` and `uio[6]`. With `ui[2] = 0` (default) it outputs the bit-exact TT03 1-bit square wave; with `ui[2] = 1`, `audio_synth.v` switches to a zero-DC 25% duty pulse wave at the same pitch with a per-note exponential decay envelope through a 7-bit first-order sigma-delta DAC at 25.175 MHz. `src/song_rom.v` is generated from the TT03 tables by `tools/gen_song_rom.py`.
-- **Video:** transform coded, after the transform study: 256 real frames (a new picture every 0.86 s over the whole song), each a whole-frame shift-add DCT (6x4 modes on a power-of-two basis, so every product is a shift) paired by a 2-point Walsh-Hadamard transform, stored as 1,097 non-zero 3-bit coefficients synthesised straight into gates. The decoder races the VGA beam at 640x480, 60 Hz with no frame buffer and no multipliers: one shared adder sums the vertical and temporal modes in horizontal blank and the horizontal modes during the line, giving a 64x48 grey image drawn on a Tiny VGA PMOD (`uo[7:0]`) with a 2x2 frame-inverted Bayer dither over the 4 grey levels (`ui[1] = 0`) or as hard black and white (`ui[1] = 1`, the crispest look).
+- **Video:** transform coded, after the transform study: 256 real frames (a new picture every 0.86 s over the whole song), each a whole-frame shift-add DCT (6x4 modes on a power-of-two basis, so every product is a shift) paired by a 2-point Walsh-Hadamard transform, stored as 1,097 non-zero 3-bit coefficients synthesised straight into gates. The decoder races the VGA beam at 640x480, 60 Hz with no frame buffer and no multipliers: one shared adder sums the vertical and temporal modes in horizontal blank and the horizontal modes during the line, giving a 64x48 grey image drawn on a Tiny VGA PMOD (`uo[7:0]`) as hard black and white by default (`ui[1] = 0`) or with a 2x2 frame-inverted Bayer dither over the 4 grey levels (`ui[1] = 1`).
 - **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the frame counter steps every 10,269 song ticks (latched in vertical blank), so picture and music stay locked. `ui[0]` pauses both.
 
 ## How to test
 
 1. Tiny VGA PMOD on the output header, TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) on the bidirectional header.
 2. Set the demo board clock to 25.175 MHz, `ui[0] = 0`, `ui[1] = 0`, `ui[2] = 0` (TT03 square) or `ui[2] = 1` (enhanced synth), and release `rst_n`.
-3. Video and song start together; `ui[0] = 1` pauses, `ui[1] = 1` selects hard black and white, `ui[2]` toggles the audio mode, and `rst_n` restarts.
+3. Video and song start together; `ui[0] = 1` pauses, `ui[1] = 1` selects dithered grey, `ui[2]` toggles the audio mode, and `rst_n` restarts.
 
 Simulation:
 

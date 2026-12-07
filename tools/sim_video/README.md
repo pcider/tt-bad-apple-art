@@ -55,7 +55,7 @@ After `build.sh` (which `run.sh` and `clip.sh` call), the binary is `.scratch/si
 | `--wav PATH` | Write the audio pin as a 48 kHz 16-bit WAV |
 | `--dump-frame T:PATH` | Save the frame nearest time T (seconds) as raw `rgb24` (921,600 bytes); repeatable |
 | `--pause-test START DUR RESUME` | Hold `ui[0]` (pause) high for DUR seconds at START and check that picture and sound freeze |
-| `--ui-in N` | Drive `ui_in` with value `N` (default `0`; e.g. `4` for enhanced audio mode `ui[2] = 1`) |
+| `--ui-in N` | Drive `ui_in` with value `N` (`0`: default hard black/white; `2`: dithered grey; add `4` for enhanced audio) |
 | `--quiet` | Less progress output |
 
 To watch it live instead of writing a file, pipe into ffplay (it runs at about a third of real speed):

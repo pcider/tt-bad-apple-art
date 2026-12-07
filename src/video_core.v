@@ -13,7 +13,7 @@
  *   c * psi_v(y) * wht(wt, t) << shift(u, v), 48 clocks on one shared adder.
  * - active video: grey(x) = sum over u of R[u] * phi_u(x), one mode per clock,
  *   6 clocks of every 10-pixel cell; 0..12 grey ramp to 2-bit with a 2x2 Bayer
- *   dither inverted on odd frames (ui[1] = 0) or a hard threshold (ui[1] = 1).
+ *   dither inverted on odd frames (ui[1] = 1) or a hard threshold (ui[1] = 0).
  * R is 6 bits and the adder 8 bits: the narrowest widths that are exact for
  * this ROM on every frame (R spans -26..22, the image sum -80..67).
  */

@@ -30,7 +30,7 @@ project:
 pinout:
   # Inputs
   ui[0]: "pause"
-  ui[1]: "hard black/white"
+  ui[1]: "dither enable"
   ui[2]: "audio mode"
   ui[3]: ""
   ui[4]: ""

@@ -50,9 +50,9 @@ def tb_frames(log_path):
         return out
     with open(log_path) as f:
         for line in f:
-            m = re.search(r'CAPTURED test/out/(\S+)\.raw .*kf_song=(\d+), rom_kf=(\d+)', line)
+            m = re.search(r'CAPTURED test/out/(\S+)\.raw .*kf_song=(\d+), rom_kf=(\d+), dither_pin=(\d+)', line)
             if m:
-                out[m.group(1)] = (int(m.group(2)), int(m.group(3)))
+                out[m.group(1)] = tuple(map(int, m.groups()[1:]))
     return out
 
 
@@ -83,8 +83,9 @@ def main():
         write_gray_png(png_path, 640, 480, sim_rows)
 
         fr, ref_rows = gen_transform.render_vga_at_ticks(cfg, q, song_ticks, hard_edges, frame_odd, bs)
-        if name in latched and latched[name] != (fr, fr):
-            print('FRAME %s: RTL latched kf_song/rom_kf=%s, reference frame %d' % (name, latched[name], fr))
+        expected = (fr, fr, int(not hard_edges))
+        if latched.get(name) != expected:
+            print('FRAME %s: kf_song/rom_kf/dither_pin=%s, expected %s' % (name, latched.get(name), expected))
             index_errors += 1
 
         mismatches = 0
@@ -102,9 +103,6 @@ def main():
             mismatches, png_path
         ))
 
-    if not latched:
-        print('VIDEO_COMPARE: no tb log, frame index not cross-checked')
-        index_errors += 1
     print('VIDEO_COMPARE: variant=%s frames=%d pixels=%d total_mismatches=%d index_errors=%d' % (
         cfg['name'], len(cases), total_pixels, total_mismatches, index_errors
     ))

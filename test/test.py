@@ -23,6 +23,7 @@ async def test_project(dut):
     await ClockCycles(dut.clk, 10)
     assert int(dut.uio_oe.value) == 0xC0, f'unexpected uio_oe: {int(dut.uio_oe.value):#04x}'
     dut.rst_n.value = 1
+    dut.ui_in.value = 2  # Dithered grey during the full-frame RGB check
 
     dut._log.info('Verify 800x525 VGA sync timing and audio toggling')
 
@@ -123,9 +124,9 @@ async def test_project(dut):
         prev_hs = hs
     assert pause_hsync_falls >= 149, f'VGA HSYNC stopped during pause: {pause_hsync_falls}'
 
-    # Verify hard-edge mode (ui_in[1] = 1) outputs only pure black/white RGB levels
-    dut._log.info('Verify hard-edge mode (ui_in[1]=1) produces binary black/white')
-    dut.ui_in.value = 2
+    # Verify hard-edge mode (ui_in[1] = 0) outputs only pure black/white RGB levels
+    dut._log.info('Verify hard-edge mode (ui_in[1]=0) produces binary black/white')
+    dut.ui_in.value = 0
     await ClockCycles(dut.clk, 2)
     for _ in range(800 * 10):
         await RisingEdge(dut.clk)

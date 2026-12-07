@@ -7,7 +7,7 @@
  *
  * Pinout:
  *   ui_in[0]   : pause (1 = freeze song and video; VGA sync continues)
- *   ui_in[1]   : hard edges (0 = smooth dithered edges, 1 = hard black/white)
+ *   ui_in[1]   : dither enable (0 = hard black/white, 1 = smooth dithered edges)
  *   ui_in[2]   : audio mode (0 = TT03 square wave, 1 = 25% pulse with a
  *                per-note decay through a sigma-delta DAC)
  *   uo_out     : Tiny VGA PMOD {HSYNC, B0, G0, R0, VSYNC, B1, G1, R1}
@@ -31,7 +31,7 @@ module tt_um_pcider_bad_apple_vga #(
 );
 
   wire pause      = ui_in[0];
-  wire hard_edges = ui_in[1];
+  wire hard_edges = ~ui_in[1];
 
   // Single-clock 12 kHz enable divider: 25,175,000 / 2098 = 11,999.523 Hz (-0.0040% error)
   reg [11:0] song_div;

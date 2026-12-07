@@ -58,7 +58,7 @@ module tb_video;
     reg [1:0] px_2b;
     reg [7:0] px_byte;
     begin
-      ui_in[1] = hard_mode;
+      ui_in[1] = ~hard_mode;
       // Wait for vy==520, hx==0 with frame_odd == ~want_odd so vy==522 toggles it to want_odd
       @(posedge clk);
       while (dut.vga_sync_i.vy != 10'd520 || dut.vga_sync_i.hx != 10'd0 ||
@@ -102,9 +102,9 @@ module tb_video;
       end
 
       $fclose(fd);
-      $display("CAPTURED %0s at song_ticks=%0d (kf_song=%0d, rom_kf=%0d, hard=%0d, odd=%0d)",
+      $display("CAPTURED %0s at song_ticks=%0d (kf_song=%0d, rom_kf=%0d, dither_pin=%0d, odd=%0d)",
                fname, cur_ticks, dut.video_core_i.kf_song, dut.video_core_i.rom_kf,
-               hard_mode, dut.video_core_i.frame_odd);
+               ui_in[1], dut.video_core_i.frame_odd);
     end
   endtask
 

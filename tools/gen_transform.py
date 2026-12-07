@@ -150,7 +150,7 @@ def recon_frame(cfg, q, frame, bs=None):
     return field, r_q, r_yu
 
 
-def render_vga(cfg, field, hard=False, frame_odd=0):
+def render_vga(cfg, field, hard=True, frame_odd=0):
     # render_field_vga: 480 rows of 640 grey bytes (0, 85, 170, 255)
     ramp = cfg['ramp_shift']
     rows = []
@@ -173,7 +173,7 @@ def render_vga(cfg, field, hard=False, frame_odd=0):
     return rows
 
 
-def render_vga_at_ticks(cfg, q, song_ticks, hard=False, frame_odd=0, bs=None):
+def render_vga_at_ticks(cfg, q, song_ticks, hard=True, frame_odd=0, bs=None):
     fr = frame_at_ticks(cfg, song_ticks)
     field, _, _ = recon_frame(cfg, q, fr, bs)
     return fr, render_vga(cfg, field, hard, frame_odd)
@@ -400,7 +400,7 @@ def emit_core(path, cfg, w):
         ' *   c * psi_v(y) * wht(wt, t) << shift(u, v), %d clocks on one shared adder.' % (um * vm * t),
         ' * - active video: grey(x) = sum over u of R[u] * phi_u(x), one mode per clock,',
         ' *   6 clocks of every 10-pixel cell; 0..12 grey ramp to 2-bit with a 2x2 Bayer',
-        ' *   dither inverted on odd frames (ui[1] = 0) or a hard threshold (ui[1] = 1).',
+        ' *   dither inverted on odd frames (ui[1] = 1) or a hard threshold (ui[1] = 0).',
         ' * R is %d bits and the adder %d bits: the narrowest widths that are exact for' % (rw, aw),
         ' * this ROM on every frame (R spans %d..%d, the image sum %d..%d).' % (w['r_lo'], w['r_hi'], w['f_lo'], w['f_hi']),
         ' */',

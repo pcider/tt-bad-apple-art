@@ -15,7 +15,7 @@ F_CLK = 25175000
 SONG_DIV = 2098
 
 
-def check_frames(frame_specs):
+def check_frames(frame_specs, ui_in):
     cfg, q = gen_transform.load_variant()
     bs = gen_transform.Basis(cfg)
 
@@ -41,11 +41,12 @@ def check_frames(frame_specs):
             print('PIXEL_CHECK t=%.3fs is too close to a frame step; choose another time' % sec)
             return False
         field, _, _ = gen_transform.recon_frame(cfg, q, fr, bs)
-        ref_pair = [gen_transform.render_vga(cfg, field, False, odd) for odd in (0, 1)]
+        dither = bool(ui_in & 2)
+        refs = [gen_transform.render_vga(cfg, field, not dither, odd) for odd in range(1 + dither)]
 
         best_mismatches = None
         rgb_err = 0
-        for parity, ref_rows in enumerate(ref_pair):
+        for parity, ref_rows in enumerate(refs):
             mm = 0
             re = 0
             for y in range(HEIGHT):
@@ -138,6 +139,7 @@ def check_media(mp4_path, wav_path, preview_path, min_dur=219.0, preview_dur=10.
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-frame', action='append', default=[])
+    parser.add_argument('--ui-in', type=lambda v: int(v, 0), default=0, help='ui_in value used by the simulator')
     parser.add_argument('--media', default='')
     parser.add_argument('--wav', default='')
     parser.add_argument('--preview', default='')
@@ -147,7 +149,7 @@ def main():
 
     ok = True
     if args.check_frame:
-        ok = check_frames(args.check_frame) and ok
+        ok = check_frames(args.check_frame, args.ui_in) and ok
     if args.media:
         ok = check_media(args.media, args.wav, args.preview, args.min_duration, args.preview_duration) and ok
     return 0 if ok else 1
