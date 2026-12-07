@@ -17,6 +17,7 @@ VERILOG_SOURCES = [
     'src/vga_sync.v',
     'src/video_core.v',
     'src/video_rom.v',
+    'src/video_dur.v',
     'src/audio_synth.v',
     'test/audio/tb_audio.v',
 ]

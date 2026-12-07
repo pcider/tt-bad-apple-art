@@ -14,11 +14,22 @@
 #
 # usage:
 #   gen_transform.py import <variant> [--study DIR]   coefficients from the study ROM -> tools/transform/<variant>.json
-#   gen_transform.py gen <variant>                     src/video_core.v + src/video_rom.v, select variant
+#   gen_transform.py import T1 --design FILE           cut-timed design (coefficients + schedule) -> tools/transform/T1.json
+#   gen_transform.py gen <variant>                     src/video_core.v + src/video_rom.v (+ src/video_dur.v), select variant
 #   gen_transform.py check [variant]                   RTL arithmetic model == reference on every frame
+#   gen_transform.py score [variant] [--lead-sweep]    exact hard-mode score: schedule and picture on screen (latch-aware)
 #   gen_transform.py crosscheck [variant] --study DIR  stdlib reference == the study's numpy code (needs numpy)
+#
+# Timed variants (T1) carry a schedule: frame f is shown for moments [bounds[f-1], bounds[f]) of the
+# 6,572 moments of 1/30 s. The RTL counts moments of 400 song ticks (or, with exact_moments, an
+# exact 399/400-tick prescaler), looks each frame's duration up in src/video_dur.v and fires every
+# frame change about 'lead' song ticks early, because the picture path latches the frame index once
+# per VGA frame (vy 522): a change reaches the screen 0.1 to 16.8 ms after it happens.
+# frame_at_ticks models the RTL frame register, frame_on_screen the picture of the VGA frame being
+# scanned out at a given clock; 'score --lead-sweep' lists the leads that keep every moment on time.
 
 import argparse
+import bisect
 import json
 import math
 import os
@@ -35,6 +46,22 @@ TICK_HZ = 12000
 FIELD_W = 64
 FIELD_H = 48
 CELL = 10
+
+CLOCK_HZ = 25175000
+SONG_DIV = 2098
+N_MOMENTS = 6572
+N_SRC = 6562
+# Start tick of moment k (k / 30 s) is floor(k * MOMENT_NUM / MOMENT_DEN) = int(k / 30 * 25175000 / 2098)
+MOMENT_NUM = 1258750
+MOMENT_DEN = 3147
+# Frame changes fire 'lead' (default LEAD_TICKS) song ticks before their moment; the picture path
+# latches the frame LATCH_CLKS clocks before each VGA frame of VGA_FRAME_CLKS clocks. With exact
+# moments any lead from 200 to 400 ticks shows every frame of T1 on time (centre 300); with plain
+# 400-tick moments, which drift 105 ticks late over the song, the window is 286 to 416 (T1 uses 352).
+LEAD_TICKS = 300
+VGA_FRAME_CLKS = 800 * 525
+LATCH_CLKS = 800 * (525 - 522)
+SRC_BIN = os.path.expanduser('~/repos/tt-bad-apple-video/.scratch/exp/fetched/badapple80x60.bin')
 
 VARIANTS = {
     'L2i': dict(study='pow2_N576_T4_6x4_f75', basis='pow2', frames=576, t_blk=4, u_modes=6, v_modes=4,
@@ -55,6 +82,9 @@ VARIANTS = {
     'L2b': dict(study='L2b_wf3d_N512_T4_6x4_f75', basis='pow2', frames=512, t_blk=4, u_modes=6, v_modes=4,
                 r_rshift=1, ramp_shift=2, pad_k_bit=True,
                 note='6x4 pow2 basis + 4-frame WHT, 512 frames (2.34 fps), >=75% floor'),
+    'T1': dict(study=None, basis='pow2', frames=346, t_blk=1, u_modes=6, v_modes=4,
+               r_rshift=1, ramp_shift=2, pad_k_bit=False, exact_moments=False, lead=352,
+               note='6x4 pow2 basis, no temporal transform, 346 cut-timed frames on 1/30 s moments'),
     'L2e': dict(study='L2e_wf3d_N256_T2_6x4_f80', basis='pow2', frames=256, t_blk=2, u_modes=6, v_modes=4,
                 r_rshift=1, ramp_shift=2, pad_k_bit=True,
                 note='6x4 pow2 basis + 2-frame WHT, 256 frames (1.17 fps), >=80% floor'),
@@ -118,8 +148,68 @@ def ticks_per_frame(cfg):
     return int(round(SONG_S * TICK_HZ / float(cfg['frames'])))
 
 
-def frame_at_ticks(cfg, song_ticks):
+def is_timed(cfg):
+    return 'bounds' in cfg
+
+
+def moment_start_tick(k):
+    return (int(k) * MOMENT_NUM) // MOMENT_DEN
+
+
+def moment_for_tick(tick):
+    # largest k with moment_start_tick(k) <= tick
+    return ((int(tick) + 1) * MOMENT_DEN - 1) // MOMENT_NUM
+
+
+def frame_of_moment(cfg, k):
+    # the frame the schedule shows at moment k
+    return min(cfg['frames'] - 1, bisect.bisect_right(cfg['bounds'], k))
+
+
+def rtl_lead(cfg, lead=None):
+    return cfg.get('lead', LEAD_TICKS) if lead is None else lead
+
+
+def rtl_moment_start(cfg, k, lead=None):
+    # song tick at which the RTL moment counter reaches k: exact moments (399/400-tick prescaler)
+    # or plain 400-tick moments, which end 105 ticks late by the end of the song
+    lead = rtl_lead(cfg, lead)
+    return (moment_start_tick(k) if cfg.get('exact_moments', True) else 400 * int(k)) - lead
+
+
+def rtl_moment_at(cfg, tick, lead=None):
+    lead = rtl_lead(cfg, lead)
+    return moment_for_tick(tick + lead) if cfg.get('exact_moments', True) else (int(tick) + lead) // 400
+
+
+def frame_at_ticks(cfg, song_ticks, lead=None):
+    # frame register of the RTL (kf_song) after song_ticks song ticks
+    if is_timed(cfg):
+        return frame_of_moment(cfg, rtl_moment_at(cfg, song_ticks, lead))
     return min(cfg['frames'] - 1, song_ticks // ticks_per_frame(cfg))
+
+
+def frame_ticks(cfg, fr, lead=None):
+    # song ticks [first, last + 1) during which the RTL frame register holds frame fr
+    if is_timed(cfg):
+        b = [0] + list(cfg['bounds'])
+        lo = 0 if fr == 0 else rtl_moment_start(cfg, b[fr], lead)
+        hi = rtl_moment_start(cfg, b[fr + 1], lead) if fr < cfg['frames'] - 1 else moment_start_tick(N_MOMENTS)
+        return lo, hi
+    tpf = ticks_per_frame(cfg)
+    return fr * tpf, (fr + 1) * tpf
+
+
+def moment_clock(k):
+    # clock count at t = k / 30 s after reset
+    return (int(k) * CLOCK_HZ) // 30
+
+
+def frame_on_screen(cfg, clk, lead=None):
+    # frame shown by the VGA frame being scanned out at clock clk: the one latched at vy 522 of the
+    # VGA frame before (VGA frame 0 is not captured by the simulators; it shows frame 0 like frame 1)
+    n = max(1, int(clk) // VGA_FRAME_CLKS)
+    return frame_at_ticks(cfg, (n * VGA_FRAME_CLKS - LATCH_CLKS) // SONG_DIV, lead)
 
 
 def load_variant(name=None):
@@ -136,6 +226,11 @@ def load_variant(name=None):
         q.append([[[row[(wt * um + u) * vm + v] for v in range(vm)] for u in range(um)] for wt in range(t)])
     if len(q) != cfg['frames'] // t:
         raise ValueError('%s: expected %d groups, got %d' % (name, cfg['frames'] // t, len(q)))
+    if 'schedule' in d:
+        b = list(d['schedule']['bounds_moments'])
+        if len(b) != cfg['frames'] or b[-1] != N_MOMENTS or any(y <= x for x, y in zip([0] + b[:-1], b)):
+            raise ValueError('%s: bad schedule' % name)
+        cfg['bounds'] = b
     return cfg, q
 
 
@@ -312,6 +407,99 @@ def import_study(name, study_dir):
     print('imported %s: %d groups, %d non-zero coefficients -> %s' % (name, ng, n, out))
 
 
+def import_design(name, path):
+    # cut-timed design file: {"config", "schedule": {"bounds_moments", ...}, "q": [frame][u * V + v]}
+    cfg = VARIANTS[name]
+    d = json.load(open(path))
+    head = {k: cfg[k] for k in ('basis', 'frames', 't_blk', 'u_modes', 'v_modes', 'r_rshift', 'ramp_shift', 'pad_k_bit')}
+    if d['config'] != head:
+        raise ValueError('config of %s does not match variant %s' % (path, name))
+    b = d['schedule']['bounds_moments']
+    os.makedirs(DATA_DIR, exist_ok=True)
+    out = os.path.join(DATA_DIR, name + '.json')
+    with open(out, 'w') as f:
+        f.write('{\n')
+        f.write('  "variant": %s,\n' % json.dumps(name))
+        f.write('  "source": %s,\n' % json.dumps('cut-timed design %s' % d.get('variant', os.path.basename(path))))
+        f.write('  "note": %s,\n' % json.dumps(cfg['note']))
+        f.write('  "config": %s,\n' % json.dumps(head))
+        f.write('  "layout": "q[frame] = flattened [u][v], signed -3..3; frame f shows moments [bounds[f-1], bounds[f])",\n')
+        f.write('  "schedule": {"bounds_moments": %s},\n' % json.dumps(b, separators=(',', ':')))
+        f.write('  "q": [\n')
+        f.write(',\n'.join('    ' + json.dumps(row, separators=(',', ':')) for row in d['q']))
+        f.write('\n  ]\n}\n')
+    nz = sum(1 for row in d['q'] for c in row if c)
+    print('imported %s: %d frames, %d non-zero coefficients -> %s' % (name, len(d['q']), nz, out))
+
+
+def hard_bits_80(cfg, q):
+    # hard-mode picture of every frame at the 80x60 scoring size as a 4800-bit int (pixel 0 = MSB):
+    # an 8x8 VGA block is white when at least 32 of its 64 pixels are (cell field >= 0), which is
+    # what an area downscale of the 640x480 frame thresholded at 127 gives
+    def overlap(n_out, n_in):
+        w = []
+        for j in range(n_out):
+            row = []
+            for i in range(n_in):
+                ov = min(8 * j + 8, CELL * i + CELL) - max(8 * j, CELL * i)
+                if ov > 0:
+                    row.append((i, ov))
+            w.append(row)
+        return w
+    wy, wx = overlap(60, FIELD_H), overlap(80, FIELD_W)
+    bs = Basis(cfg)
+    out = []
+    for fr in range(cfg['frames']):
+        field, _, _ = recon_frame(cfg, q, fr, bs)
+        bits = 0
+        for y in range(60):
+            for x in range(80):
+                s = sum(a * b for i, a in wy[y] for j, b in wx[x] if field[i][j] >= 0)
+                bits = (bits << 1) | (1 if s >= 32 else 0)
+        out.append(bits)
+    return out
+
+
+def score_moments(cfg, bits, frame_for_k, src_path=SRC_BIN):
+    # per-moment accuracy against the 1-bit 80x60 source (accuracy_exact.py's frame choice)
+    raw = open(src_path, 'rb').read()
+    src = [int.from_bytes(raw[i * 600:(i + 1) * 600], 'big') for i in range(N_SRC)]
+    acc = []
+    for k in range(N_MOMENTS):
+        s = min(N_SRC - 1, int(k / 30 * N_SRC / SONG_S))
+        acc.append(100.0 * (4800 - (bits[frame_for_k(k)] ^ src[s]).bit_count()) / 4800)
+    return acc
+
+
+def stats(acc):
+    s = sorted(acc)
+    return 'mean %.2f%%  p10 %.2f%%  worst %.2f%% (moment %d)  below75 %d' % (
+        sum(acc) / len(acc), s[len(s) // 10], s[0], acc.index(s[0]), sum(1 for a in acc if a < 75))
+
+
+def score(cfg, q, sweep=False):
+    if not is_timed(cfg):
+        raise ValueError('score needs a timed variant')
+    bits = hard_bits_80(cfg, q)
+    sched = score_moments(cfg, bits, lambda k: frame_of_moment(cfg, k))
+    chip = score_moments(cfg, bits, lambda k: frame_on_screen(cfg, moment_clock(k)))
+    off = sum(1 for k in range(N_MOMENTS) if frame_on_screen(cfg, moment_clock(k)) != frame_of_moment(cfg, k))
+    print('SCHEDULE (frame of moment k):            ' + stats(sched))
+    print('ON SCREEN (lead %d ticks, %s moments, vy 522 latch): ' % (
+        rtl_lead(cfg), 'exact' if cfg.get('exact_moments', True) else '400-tick') + stats(chip))
+    print('moments where the picture on screen differs from the schedule: %d' % off)
+    if sweep:
+        ok = []
+        for lead in range(0, 450, 2):
+            n = sum(1 for k in range(N_MOMENTS)
+                    if frame_on_screen(cfg, moment_clock(k), lead) != frame_of_moment(cfg, k))
+            if n == 0:
+                ok.append(lead)
+        print('leads (step 2) with the picture on screen == schedule at every moment: %s..%s (%d values%s)' % (
+            ok[0], ok[-1], len(ok), '' if len(ok) == (ok[-1] - ok[0]) // 2 + 1 else ', GAPS'))
+    return off == 0
+
+
 def crosscheck(name, study_dir):
     sys.path.insert(0, os.path.join(study_dir, 'src'))
     import numpy as np
@@ -391,6 +579,70 @@ def emit_core(path, cfg, w):
     rom_grp = 'rom_kf' if t == 1 else 'rom_kf[%d:%d]' % (fb - 1, wb)
     last_wt = " && (hb_wt == %d'd%d)" % (wb, t - 1) if t > 1 else ''
     first_wt = " && (hb_wt == %d'd0)" % wb if t > 1 else ''
+    timed = is_timed(cfg)
+    if timed:
+        db = max(1, (max(b - a for a, b in zip([0] + cfg['bounds'][:-1], cfg['bounds'])) - 1).bit_length())
+        lead = rtl_lead(cfg)
+        exact = cfg.get('exact_moments', True)
+        ms = lambda ticks: ticks * 1000.0 * SONG_DIV / CLOCK_HZ
+        hdr_time = [
+            ' * - cut-timed frames: frame f is shown for a whole number of 1/30 s moments',
+        ]
+        if exact:
+            hdr_time += [
+                ' *   (video_dur holds each duration - 1, %d bits). A moment is 399 or 400 ticks' % db,
+                ' *   of the 12 kHz song enable: the real enable is 25,175,000 / 2098 Hz, so the',
+                ' *   start of moment k is floor(k * 1258750 / 3147) ticks, and a 12-bit phase',
+                ' *   accumulator shortens a moment by one tick whenever 50/3147 wraps.',
+                ' * - the frame index is latched once per VGA frame in vertical blank (vy 522),',
+                ' *   so frames never tear but a change reaches the screen 0.1 to 16.8 ms late;',
+                ' *   every frame change therefore fires LEAD_TICKS (%d ticks, %.1f ms) before its' % (lead, ms(lead)),
+                ' *   moment (mt_tick starts at LEAD_TICKS after reset and song wrap), and the',
+                ' *   picture on screen at t = k/30 s is the scheduled frame of moment k.',
+                ' *   Pause and song wrap follow the song.',
+            ]
+        else:
+            drift = 400 * N_MOMENTS - moment_start_tick(N_MOMENTS)
+            hdr_time += [
+                ' *   (video_dur holds each duration - 1, %d bits), counted as 400 ticks of the' % db,
+                ' *   12 kHz song enable. The real enable is 25,175,000 / 2098 Hz, so a counted',
+                ' *   moment is 0.016 ticks longer than 1/30 s and the count falls %d ticks' % drift,
+                ' *   (%.1f ms) behind by the end of the song.' % ms(drift),
+                ' * - the frame index is latched once per VGA frame in vertical blank (vy 522),',
+                ' *   so frames never tear but a change reaches the screen 0.1 to 16.8 ms late.',
+                ' *   mt_tick starts at LEAD_TICKS (%d ticks) after reset and song wrap, so every' % lead,
+                ' *   frame change fires %d ticks (%.1f ms) before its moment at the start of' % (lead, ms(lead)),
+                ' *   the song and %d ticks (%.1f ms) before it at the end, inside the window' % (lead - drift, ms(lead - drift)),
+                ' *   in which the picture on screen at t = k/30 s is the scheduled frame of',
+                ' *   moment k for every k (tools/gen_transform.py score --lead-sweep).',
+                ' *   Pause and song wrap follow the song.',
+            ]
+    else:
+        hdr_time = [
+            ' * - frame index from the 12 kHz song enable (%d ticks per frame), latched in' % tpf,
+            ' *   vertical blank so frames never tear; pause and song wrap follow the song.',
+        ]
+    if t > 1:
+        hdr_codec = [
+            ' * - each frame is a %dx%d-mode shift-add DCT (%s basis) of a %d-frame' % (um, vm, cfg['basis'], t),
+            ' *   Walsh-Hadamard group: video_rom holds 3-bit sign-magnitude coefficients.',
+        ]
+    else:
+        hdr_codec = [
+            ' * - each frame is a %dx%d-mode shift-add DCT (%s basis), no temporal transform:' % (um, vm, cfg['basis']),
+            ' *   video_rom holds 3-bit sign-magnitude coefficients.',
+        ]
+
+    if t > 1:
+        hdr_hb = [
+            ' * - horizontal blank before each 64x48 cell row: R[u] = sum over (wt, v) of',
+            ' *   c * psi_v(y) * wht(wt, t) << shift(u, v), %d clocks on one shared adder.' % (um * vm * t),
+        ]
+    else:
+        hdr_hb = [
+            ' * - horizontal blank before each 64x48 cell row: R[u] = sum over v of',
+            ' *   c * psi_v(y) << shift(u, v), %d clocks on one shared adder.' % (um * vm),
+        ]
 
     L = []
     L += [
@@ -401,12 +653,8 @@ def emit_core(path, cfg, w):
         ' * Generated by tools/gen_transform.py, variant %s: %s.' % (cfg['name'], cfg['note']),
         ' *',
         ' * Transform-coded racing-the-beam video decoder (no frame buffer, no multipliers):',
-        ' * - frame index from the 12 kHz song enable (%d ticks per frame), latched in' % tpf,
-        ' *   vertical blank so frames never tear; pause and song wrap follow the song.',
-        ' * - each frame is a %dx%d-mode shift-add DCT (%s basis) of a %d-frame' % (um, vm, cfg['basis'], t),
-        ' *   Walsh-Hadamard group: video_rom holds 3-bit sign-magnitude coefficients.',
-        ' * - horizontal blank before each 64x48 cell row: R[u] = sum over (wt, v) of',
-        ' *   c * psi_v(y) * wht(wt, t) << shift(u, v), %d clocks on one shared adder.' % (um * vm * t),
+    ] + hdr_time + hdr_codec + [
+    ] + hdr_hb + [
         ' * - active video: grey(x) = sum over u of R[u] * phi_u(x), one mode per clock,',
         ' *   6 clocks of every 10-pixel cell; 0..12 grey ramp to 2-bit with a 2x2 Bayer',
         ' *   dither inverted on odd frames (ui[1] = 0) or a hard threshold (ui[1] = 1).',
@@ -432,12 +680,46 @@ def emit_core(path, cfg, w):
         '    output reg        vsync_out',
         ');',
         '',
-        '  // Song-locked frame counter (frozen while paused) and the tear-free copy used by the ROM',
-        '  reg [%d:0] kf_tick;' % (tb - 1),
+    ]
+    if timed:
+        L += [
+            '  // Moment prescaler: a moment is %s song ticks (see header)' % ('399 or 400' if exact else '400'),
+            '  reg [8:0] mt_tick;',
+        ]
+        if exact:
+            L.append('  reg [11:0] mt_phase;')
+        L += [
+            '  reg [%d:0] mf_cnt;' % (db - 1),
+            '  wire [%d:0] dur_m1;' % (db - 1),
+            '',
+            '  // Frame changes fire this many song ticks before their moment (see header)',
+            "  localparam [8:0] LEAD_TICKS = 9'd%d;" % lead,
+            '',
+        ]
+        if exact:
+            L += [
+                "  wire       mt_short = (mt_phase < 12'd50);",
+                "  wire [8:0] mt_last  = mt_short ? 9'd398 : 9'd399;",
+                '',
+            ]
+    L.append('  // Song-locked frame counter (frozen while paused) and the tear-free copy used by the ROM')
+    if not timed:
+        L.append('  reg [%d:0] kf_tick;' % (tb - 1))
+    L += [
         '  reg [%d:0] kf_song;' % (fb - 1),
         '  reg [%d:0] rom_kf;' % (fb - 1),
         '  reg       frame_odd;',
         '',
+    ]
+    if timed:
+        L += [
+            '  video_dur dur_i (',
+            '      .kf    (kf_song),',
+            '      .dur_m1(dur_m1)',
+            '  );',
+            '',
+        ]
+    L += [
         '  // 64x48 cell counters: x_sub/y_sub count 0..9 inside a cell',
         '  reg [3:0] x_sub;',
         '  reg [5:0] ex;',
@@ -453,7 +735,7 @@ def emit_core(path, cfg, w):
         '  reg [3:0] px_lvl;',
         '  reg [3:0] px_lvl_next;',
         '',
-        '  // Horizontal-blank sequencer over (u, wt, v)',
+        '  // Horizontal-blank sequencer over (u, %sv)' % ('wt, ' if t > 1 else ''),
         '  reg       hb_run;',
         '  reg [2:0] hb_u;',
         '  reg [%d:0] hb_v;' % (vb - 1),
@@ -587,7 +869,15 @@ def emit_core(path, cfg, w):
         '',
         '  always @(posedge clk) begin',
         '    if (!rst_n) begin',
-        "      kf_tick     <= %d'd0;" % tb,
+    ]
+    if timed:
+        L.append('      mt_tick     <= LEAD_TICKS;')
+        if exact:
+            L.append("      mt_phase    <= 12'd0;")
+        L.append("      mf_cnt      <= %d'd0;" % db)
+    else:
+        L.append("      kf_tick     <= %d'd0;" % tb)
+    L += [
         "      kf_song     <= %d'd0;" % fb,
         "      rom_kf      <= %d'd0;" % fb,
         "      frame_odd   <= 1'b0;",
@@ -614,18 +904,46 @@ def emit_core(path, cfg, w):
         "      vsync_out   <= 1'b1;",
         '    end else begin',
         '      // 1. Song-locked frame index (holds the last frame until the song wraps)',
-        '      if (song_wrap) begin',
-        "        kf_tick <= %d'd0;" % tb,
-        "        kf_song <= %d'd0;" % fb,
-        '      end else if (song_en) begin',
-        "        if (kf_tick == %d'd%d) begin" % (tb, tpf - 1),
-        "          kf_tick <= %d'd0;" % tb,
-        "          if (kf_song != %d'd%d) kf_song <= kf_song + %d'd1;" % (fb, n - 1, fb),
-        '        end else begin',
-        "          kf_tick <= kf_tick + %d'd1;" % tb,
-        '        end',
-        '      end',
-        '',
+    ]
+    if timed:
+        L += [
+            '      if (song_wrap) begin',
+            '        mt_tick  <= LEAD_TICKS;',
+        ] + (["        mt_phase <= 12'd0;"] if exact else []) + [
+            "        mf_cnt   <= %d'd0;" % db,
+            "        kf_song  <= %d'd0;" % fb,
+            '      end else if (song_en) begin',
+            '        if (mt_tick == %s) begin' % ('mt_last' if exact else "9'd399"),
+            "          mt_tick  <= 9'd0;",
+        ] + (["          mt_phase <= mt_short ? (mt_phase + 12'd3097) : (mt_phase - 12'd50);"] if exact else []) + [
+            '          if (mf_cnt == dur_m1) begin',
+            "            mf_cnt <= %d'd0;" % db,
+            "            if (kf_song != %d'd%d) kf_song <= kf_song + %d'd1;" % (fb, n - 1, fb),
+            '          end else begin',
+            "            mf_cnt <= mf_cnt + %d'd1;" % db,
+            '          end',
+            '        end else begin',
+            "          mt_tick <= mt_tick + 9'd1;",
+            '        end',
+            '      end',
+            '',
+        ]
+    else:
+        L += [
+            '      if (song_wrap) begin',
+            "        kf_tick <= %d'd0;" % tb,
+            "        kf_song <= %d'd0;" % fb,
+            '      end else if (song_en) begin',
+            "        if (kf_tick == %d'd%d) begin" % (tb, tpf - 1),
+            "          kf_tick <= %d'd0;" % tb,
+            "          if (kf_song != %d'd%d) kf_song <= kf_song + %d'd1;" % (fb, n - 1, fb),
+            '        end else begin',
+            "          kf_tick <= kf_tick + %d'd1;" % tb,
+            '        end',
+            '      end',
+            '',
+        ]
+    L += [
         '      // 2. Latch the frame and flip the dither phase in vertical blank',
         "      if ((vy == 10'd522) && (hx == 10'd0)) begin",
         '        rom_kf    <= kf_song;',
@@ -720,6 +1038,51 @@ def emit_core(path, cfg, w):
         f.write('\n'.join(L) + '\n')
 
 
+def emit_dur(path, cfg):
+    # per-frame duration in moments - 1; the most common value is the default branch
+    b = cfg['bounds']
+    code = [y - x - 1 for x, y in zip([0] + b[:-1], b)]
+    fb = clog2(cfg['frames'])
+    db = max(1, max(code).bit_length())
+    dflt = max(sorted(set(code)), key=code.count)
+    L = [
+        '/*',
+        ' * Copyright (c) 2026 cider',
+        ' * SPDX-License-Identifier: Apache-2.0',
+        ' *',
+        ' * Generated by tools/gen_transform.py, variant %s: %s.' % (cfg['name'], cfg['note']),
+        ' * Frame kf is shown for dur_m1 + 1 moments of 1/30 s (%d frames, %d moments in all).' % (cfg['frames'], b[-1]),
+        ' */',
+        '',
+        '`default_nettype none',
+        '',
+        'module video_dur (',
+        '    input  wire [%d:0] kf,' % (fb - 1),
+        '    output reg  [%d:0] dur_m1' % (db - 1),
+        ');',
+        '',
+        '  always @(*) begin',
+        '    case (kf)',
+    ]
+    n = 0
+    for i, c in enumerate(code):
+        if c != dflt:
+            L.append("      %d'd%d: dur_m1 = %d'd%d;" % (fb, i, db, c))
+            n += 1
+    L += [
+        "      default: dur_m1 = %d'd%d;" % (db, dflt),
+        '    endcase',
+        '  end',
+        '',
+        'endmodule',
+        '',
+        '`default_nettype wire',
+    ]
+    with open(path, 'w') as f:
+        f.write('\n'.join(L) + '\n')
+    return n
+
+
 def emit_rom(path, cfg, q):
     t, um, vm = cfg['t_blk'], cfg['u_modes'], cfg['v_modes']
     wb = {1: 0, 2: 1, 4: 2}[t]
@@ -774,12 +1137,17 @@ def emit_rom(path, cfg, q):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description='Transform-coded video ROM/decoder generator and reference.')
-    p.add_argument('cmd', choices=['import', 'gen', 'check', 'crosscheck'])
+    p.add_argument('cmd', choices=['import', 'gen', 'check', 'score', 'crosscheck'])
     p.add_argument('variant', nargs='?', choices=sorted(VARIANTS))
     p.add_argument('--study', default=STUDY)
+    p.add_argument('--design', help='cut-timed design JSON for import of a timed variant')
+    p.add_argument('--lead-sweep', action='store_true', help='score: also list the leads that keep every moment on time')
     a = p.parse_args(argv)
     if a.cmd == 'import':
-        import_study(a.variant, a.study)
+        if a.design:
+            import_design(a.variant, a.design)
+        else:
+            import_study(a.variant, a.study)
         return 0
     if a.cmd == 'crosscheck':
         return 0 if crosscheck(a.variant, a.study) else 1
@@ -790,13 +1158,24 @@ def main(argv=None):
         print('RTL_MODEL_CHECK %s: frames=%d R=%d bits acc=%d bits mismatching_frames=%d -> %s' % (
             cfg['name'], cfg['frames'], w['rw'], w['aw'], bad, 'PASS' if bad == 0 else 'FAIL'))
         return 0 if bad == 0 else 1
+    if a.cmd == 'score':
+        return 0 if score(cfg, q, a.lead_sweep) else 1
     n = emit_rom(os.path.join(ROOT, 'src', 'video_rom.v'), cfg, q)
     emit_core(os.path.join(ROOT, 'src', 'video_core.v'), cfg, w)
+    dur_path = os.path.join(ROOT, 'src', 'video_dur.v')
+    if is_timed(cfg):
+        nd = emit_dur(dur_path, cfg)
+        print('video_dur.v: %d frames, %d explicit durations; lead %d ticks, %s moments' % (
+            cfg['frames'], nd, rtl_lead(cfg), 'exact 399/400-tick' if cfg.get('exact_moments', True) else '400-tick'))
+    elif os.path.exists(dur_path):
+        os.remove(dur_path)
+        print('removed src/video_dur.v (variant %s is not timed; drop it from info.yaml)' % cfg['name'])
     with open(ACTIVE, 'w') as f:
         json.dump({'variant': cfg['name']}, f)
         f.write('\n')
-    print('generated %s: %d frames, %d non-zero coefficients, R %d bits (%d..%d), acc %d bits (field %d..%d), %d ticks/frame' % (
-        cfg['name'], cfg['frames'], n, w['rw'], w['r_lo'], w['r_hi'], w['aw'], w['f_lo'], w['f_hi'], ticks_per_frame(cfg)))
+    print('generated %s: %d frames, %d non-zero coefficients, R %d bits (%d..%d), acc %d bits (field %d..%d), %s' % (
+        cfg['name'], cfg['frames'], n, w['rw'], w['r_lo'], w['r_hi'], w['aw'], w['f_lo'], w['f_hi'],
+        'cut-timed schedule' if is_timed(cfg) else '%d ticks/frame' % ticks_per_frame(cfg)))
     return 0
 
 

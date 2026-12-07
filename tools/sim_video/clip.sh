@@ -29,12 +29,12 @@ sys.path.insert(0, 'tools')
 import gen_transform as g
 cfg, _ = g.load_variant()
 start, length = float(sys.argv[1]), float(sys.argv[2])
-tpf = g.ticks_per_frame(cfg)
 out = []
 for k in (0.15, 0.5, 0.85):
     t = start + k * length
-    fr = int(t * 25175000 // 2098) // tpf
-    out.append('%.4f' % ((fr + 0.5) * tpf * 2098 / 25175000.0))
+    fr = g.frame_at_ticks(cfg, int(t * 25175000 // 2098))
+    lo, hi = g.frame_ticks(cfg, fr)
+    out.append('%.4f' % ((lo + hi) / 2.0 * 2098 / 25175000.0))
 print(' '.join(out))
 PY
 )

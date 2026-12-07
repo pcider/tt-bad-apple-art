@@ -3,7 +3,7 @@
 
 // Fast video verification testbench:
 // Uses SONG_DIV_MAX=0 (1 clock = 1 song tick at 12 kHz) to advance quickly
-// through the 219 s song time base to seven moments, asserts pause
+// through the 219 s song time base to many song times, asserts pause
 // (ui_in[0]=1) to freeze song + video, waits for vertical blanking so the
 // frame latches tear-free, and dumps each 640x480 active frame from uo_out
 // to raw binary files in test/out/ for PNG conversion and pixel-exact
@@ -48,7 +48,7 @@ module tb_video;
   endtask
 
   task capture_frame;
-    input [255:0] fname;
+    input [511:0] fname;
     input         hard_mode;
     input         want_odd;
     integer fd;
@@ -116,42 +116,52 @@ module tb_video;
     repeat (10) @(posedge clk);
     rst_n = 1'b1;
 
-    // Capture 7 song times (all four frames of a temporal WHT group appear)
-    // across smooth (even + odd parity) and hard modes
+    // Smooth (even + odd dither phase) and hard captures at three song times in the middle
+    // of a frame, and hard captures 5 song ticks either side of frame changes: the first
+    // change, the short (one-moment, 400-tick) frames 25-26 and 63-67, and the last frame.
+    // Frame f holds from song tick 400 * bounds[f-1] - LEAD_TICKS (352), see
+    // tools/gen_transform.py frame_ticks; render_and_compare.py checks every capture.
+    advance_song_ticks(19643);
+    capture_frame("test/out/edge_f000_end_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(19653);
+    capture_frame("test/out/edge_f001_start_hard.raw", 1'b1, 1'b0);
     advance_song_ticks(168000);
-    capture_frame("test/out/frame_014s.raw",      1'b0, 1'b0);
-    capture_frame("test/out/frame_014s_odd.raw",  1'b0, 1'b1);
+    capture_frame("test/out/frame_014s.raw", 1'b0, 1'b0);
+    capture_frame("test/out/frame_014s_odd.raw", 1'b0, 1'b1);
     capture_frame("test/out/frame_014s_hard.raw", 1'b1, 1'b0);
-
-    advance_song_ticks(348000);
-    capture_frame("test/out/frame_029s.raw",      1'b0, 1'b0);
-    capture_frame("test/out/frame_029s_odd.raw",  1'b0, 1'b1);
-    capture_frame("test/out/frame_029s_hard.raw", 1'b1, 1'b0);
-
-    advance_song_ticks(672000);
-    capture_frame("test/out/frame_056s.raw",      1'b0, 1'b0);
-    capture_frame("test/out/frame_056s_odd.raw",  1'b0, 1'b1);
-    capture_frame("test/out/frame_056s_hard.raw", 1'b1, 1'b0);
-
-    advance_song_ticks(720000);
-    capture_frame("test/out/frame_060s.raw",      1'b0, 1'b0);
-    capture_frame("test/out/frame_060s_odd.raw",  1'b0, 1'b1);
-    capture_frame("test/out/frame_060s_hard.raw", 1'b1, 1'b0);
-
+    advance_song_ticks(327253);
+    capture_frame("test/out/edge_f025_start_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(327643);
+    capture_frame("test/out/edge_f025_end_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(327653);
+    capture_frame("test/out/edge_f026_start_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(328053);
+    capture_frame("test/out/edge_f027_start_hard.raw", 1'b1, 1'b0);
+    capture_frame("test/out/edge_f027_start.raw", 1'b0, 1'b0);
+    advance_song_ticks(674053);
+    capture_frame("test/out/edge_f063_start_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(674453);
+    capture_frame("test/out/edge_f064_start_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(675243);
+    capture_frame("test/out/edge_f065_end_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(675253);
+    capture_frame("test/out/edge_f066_start_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(676053);
+    capture_frame("test/out/edge_f068_start_hard.raw", 1'b1, 1'b0);
     advance_song_ticks(780000);
-    capture_frame("test/out/frame_065s.raw",      1'b0, 1'b0);
-    capture_frame("test/out/frame_065s_odd.raw",  1'b0, 1'b1);
+    capture_frame("test/out/frame_065s.raw", 1'b0, 1'b0);
+    capture_frame("test/out/frame_065s_odd.raw", 1'b0, 1'b1);
     capture_frame("test/out/frame_065s_hard.raw", 1'b1, 1'b0);
-
-    advance_song_ticks(1452000);
-    capture_frame("test/out/frame_121s.raw",      1'b0, 1'b0);
-    capture_frame("test/out/frame_121s_odd.raw",  1'b0, 1'b1);
-    capture_frame("test/out/frame_121s_hard.raw", 1'b1, 1'b0);
-
     advance_song_ticks(1505000);
-    capture_frame("test/out/frame_125s.raw",      1'b0, 1'b0);
-    capture_frame("test/out/frame_125s_odd.raw",  1'b0, 1'b1);
+    capture_frame("test/out/frame_125s.raw", 1'b0, 1'b0);
+    capture_frame("test/out/frame_125s_odd.raw", 1'b0, 1'b1);
     capture_frame("test/out/frame_125s_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(2606443);
+    capture_frame("test/out/edge_f344_end_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(2606453);
+    capture_frame("test/out/edge_f345_start_hard.raw", 1'b1, 1'b0);
+    advance_song_ticks(2628000);
+    capture_frame("test/out/edge_f345_song_end_hard.raw", 1'b1, 1'b0);
 
     $display("TB_VIDEO: rgb_err=%0d", rgb_err);
     if (rgb_err == 0)

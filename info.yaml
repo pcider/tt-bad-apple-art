@@ -23,6 +23,7 @@ project:
     - "vga_sync.v"
     - "video_core.v"
     - "video_rom.v"
+    - "video_dur.v"
     - "audio_synth.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
