@@ -13,19 +13,20 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 
 - **Single-clock architecture (25.175 MHz)**: A modulo-2098 counter generates a single-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error) with no derived clocks.
 - **Song engine (`player.v`, `song_rom.v`, `audio_synth.v`)**: Plays exactly the same 12 kHz bitstream as `shadow1229/tt03-bad-apple` (checked tick for tick against the original Verilog) from 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop). It is a lean rewrite: 33 flip-flops instead of 175 and about 9,600 um2 of GF180 cells instead of 22,900 (see "Lean song engine" below). With `ui[2] = 0` (default), it drives the original TT03 1-bit square wave differentially on `uio[7]` and `uio[6]`. With `ui[2] = 1`, `audio_synth` replaces the square wave with a zero-DC 25% duty pulse wave at the same pitch, shaped by a per-note exponential decay envelope (max at note start, decaying ~23.4 times/s with a floor of 1 so it reaches 0 cleanly) and output through a 7-bit first-order sigma-delta DAC running at 25.175 MHz (centered at exact mid-rail 64/128 so note attacks and rests produce no DC offset or thump).
-- **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
-  - Stores **131 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.598 fps`, one new picture every 1.7 s), scaled 20x20 per half-coarse pixel to fill the entire 640x480 VGA frame cleanly.
-  - **Smooth edges (`ui[1] = 0`, default)**: reuses the two registered coarse row buffers (`row_cur`, `row_nb`) and symmetric up/down pixel-repeat counters (`x_sub`, `y_sub`) to evaluate a multiplier-free piecewise-linear signed distance along 45-degree corners, horizontal/vertical edges, and checkerboard junctions, producing a 4-bit grey level (`0..12`). A 2x2 Bayer ordered dither with full frame-parity inversion (`t -> 3 - t` on alternate frames) quantizes this to 2-bit greyscale (`0..3`) on the Tiny VGA PMOD.
-  - **Hard edges (`ui[1] = 1`)**: selects the original symmetric 4-neighbor Scale2x/EPX corner rounding in pure black and white (`32x24` effective blocks).
-  - The keyframe counter advances strictly on the 12 kHz song enable (`20,067` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
-  - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and pixel rendering reads purely from flip-flops.
+- **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**, transform coded (after the transform study, `transform-study/REPORT.md`):
+  - Stores **256 real frames** over the 219.07 s song (`1.17 fps`, a new picture every 0.86 s). Each frame is a whole-frame shift-add DCT with 6 horizontal x 4 vertical modes on a power-of-two basis (values in `-4, -2, -1, 0, 1, 2, 4`, so every product is a shift), and every 2 consecutive frames are a 2-point Walsh-Hadamard transform (sum and difference) of those coefficients. `video_rom.v` holds 128 pairs x 2 x 24 = 6,144 coefficients as 3-bit sign-magnitude values; 82% are zero and only the 1,097 non-zero ones are listed, so the table synthesises as a sparse sum of products with low fanout.
+  - Races the beam with no frame buffer and no multipliers. In the horizontal blank before each row of 10x10-pixel cells (a 64x48 grid), one shared adder sums `c * psi_v(y) * wht(t) << s(u, v)` over the temporal and vertical modes into six horizontal weights `R[0..5]`; during the line the same adder evaluates `sum_u R[u] * phi_u(x)` for the next cell, one mode per clock. The basis tables are folded at half width with a sign flip for odd modes.
+  - **Grey (`ui[1] = 0`, default)**: the sum, clipped to a 0..12 ramp, is drawn with a 2x2 Bayer ordered dither inverted on alternate frames (`t -> 3 - t`) over the 4 grey levels of the Tiny VGA PMOD. **Hard (`ui[1] = 1`)**: the sum is thresholded at zero to pure black and white, which gives the crispest silhouettes.
+  - The frame counter advances strictly on the 12 kHz song enable (`10,269` ticks per frame) and the decoder latches the frame number in vertical blank, so frames never tear and audio and video pause and restart together.
+  - `R` is 6 bits and the adder 8 bits, the narrowest widths that are exact for this ROM on every frame (`tools/gen_transform.py check L2e`).
+  - Accuracy: every stored frame matches its own source frames on at least 80% of pixels; against the source at every displayed moment (80x60, 55 to 80 s of the song) the picture matches on 83.0% of pixels on average (the same as 106 classic keyframes) and stays above 71.8% for 90% of the time, with a new picture 2.4 times as often.
 
 ## Pinout
 
 | Pin | Direction | Function |
 |---|---|---|
 | `ui[0]` | Input | `pause` (1 freezes song and video together; VGA sync keeps running) |
-| `ui[1]` | Input | `hard edges` (0 = smooth dithered edges, 1 = hard black/white Scale2x) |
+| `ui[1]` | Input | `hard black/white` (0 = dithered 4-level grey, 1 = hard black/white threshold) |
 | `ui[2]` | Input | `audio mode` (0 = TT03 square wave, 1 = 25% pulse with per-note decay through a 25.175 MHz sigma-delta DAC) |
 | `ui[7:3]` | Input | Unused |
 | `uo[0]` | Output | Tiny VGA `R1` |
@@ -47,24 +48,25 @@ The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LS
 1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
 2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
 3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, `ui[1] = 0`, and `ui[2] = 0` (TT03 square wave) or `ui[2] = 1` (enhanced 25% pulse + decay + sigma-delta DAC), and release `rst_n`.
-4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1); toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
+4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between dithered grey (0) and hard black and white (1); toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
 
 ## External hardware
 
 - [Tiny VGA PMOD](https://github.com/mole99/tiny-vga) on `uo[7:0]`
 - [Tiny Tapeout Audio PMOD](https://github.com/MichaelBell/tt-audio-pmod) on `uio[7]` (or a piezo transducer across `uio[7]` and `uio[6]`)
 
-## Generator knobs (`tools/gen_video_rom.py`)
+## Transform generator (`tools/gen_transform.py`)
 
-`src/video_rom.v` and `tools/video_params.json` are generated from the 80x60 1-bit source frames by `tools/gen_video_rom.py`:
+`src/video_core.v` and `src/video_rom.v` are generated by `tools/gen_transform.py` from the coefficient tables in `tools/transform/` (imported from the transform study). `python3 tools/gen_transform.py gen <variant>` selects a variant, `check <variant>` proves the decoder widths exact on every frame, and `bash test/run_video.sh` checks the RTL pixel for pixel against the stdlib port of the study's reference. Variants, hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14):
 
-- `--size <10..100>`: Single scaling knob: the percentage of the full 204-keyframe ROM to keep. The committed design uses `--size 64` (131 keyframes, 85.7% time-averaged accuracy), paid for by the lean song engine. Hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14): size 64 passes with 0 routing/DRC/LVS/antenna errors and all 13 precheck checks (52.9% Tiny Tapeout utilisation, 78.1% of the core in cells); sizes 68, 72, 80 and 100 fail detailed placement (DPL-0036) during design repair or clock-tree synthesis, on a few cells near the top edge where the pins pull the logic (size 80 also fails with the default 60% placement density). The resizer adds 600 to 900 buffers to the ROM's high-fanout nets, so post-repair area, not synthesis area, is the limit. With the original TT03 player, 52 was the largest size that passed.
-- `--strategy <5|3b>`: Encoding strategy (`5` = half-res Boolean ROM + Scale2x, default; `3b` = polarity-aware 8-band contour with K=4 temporal interpolation).
-- `--res <WxH>`: Effective resolution (`32x24` default, `40x30`, `48x36`, `64x48`).
-- `--keyframes <N>` or `--fps <F>`: Override keyframe count directly.
-- `--select <consensus|midpoint>`: Window majority-vote consensus (default) or midpoint snapshot per keyframe.
+| Variant | Frames | Basis, modes, temporal | Synthesis area (whole chip) | Result |
+|---|---|---|---|---|
+| S2 | 512 (2.34 fps) | sa4, 6x5, 4-frame WHT | 60.5k um2 | Fails detailed placement (DPL-0036) |
+| S6 | 384 (1.75 fps) | sa4, 6x5, 4-frame WHT | 58.0k um2 | Not built |
+| L2b | 512 (2.34 fps) | pow2, 6x4, 4-frame WHT | 53.0k um2 | Fails detailed placement (DPL-0036) during clock-tree synthesis |
+| **L2e (committed)** | **256 (1.17 fps)** | **pow2, 6x4, 2-frame WHT** | **50.3k um2** | **Passes**: 0 routing/DRC/LVS/antenna errors, precheck 13/13, 55.0% Tiny Tapeout utilisation (69.3% of the core in cells), Metal3 68.3% at global routing |
 
-Timing at 25.175 MHz (size 64): +11.0 ns setup slack at the typical corner (25 C, 3.3 V) and no violations; the slow corner (125 C, 3.0 V) misses by 15.9 ns (19.3 ns with maximum wire RC). Every path that misses at the slow corner has several clocks to settle by construction: the video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA without multicycle constraints counts them anyway. If CI placement or routing ever fails, step `--size` down (`52`, 106 keyframes, passed with the original, larger song engine).
+Timing at 25.175 MHz (L2e): +12.2 ns setup slack at the typical corner (25 C, 3.3 V); the slow corner (125 C, 3.0 V) misses by 17.3 ns.
 
 ## Lean song engine
 
@@ -90,7 +92,7 @@ For an add-on synth the player also exports `note_start` (one-tick strobe, with 
 ## Credits
 
 - **Song player**: Adapted from [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple) (Apache-2.0).
-- **Source frame data**: 80x60 1-bit Bad Apple frames from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player) (Apache-2.0); kept out of git (only the synthesized Boolean ROM is committed).
+- **Source frame data**: 80x60 1-bit Bad Apple frames from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player) (Apache-2.0); kept out of git (only the coefficient tables and generated ROM are committed).
 - **Prior art**: Inspired by [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple) (pure-gate Bad Apple video on Tiny Tapeout).
 - **Audio synth inspiration**: 25% pulse, exponential envelope, and 1-bit sigma-delta DAC inspired by Andy Sloane's [tt08-nyan](https://github.com/a1k0n/tt08-nyan) ([Pure Silicon Demo Coding](https://www.a1k0n.net/2025/12/19/tiny-tapeout-demo.html)).
 - **Original work**: *Bad Apple!!* shadow-art PV by Anira; song by Alstroemeria Records feat. nomico, arranged from the original composition by ZUN / Team Shanghai Alice.
