@@ -6,11 +6,11 @@ MACRO badapple_art
   CLASS COVER ;
   FOREIGN badapple_art 0.000 0.000 ;
   ORIGIN 0.000 0.000 ;
-  SIZE 313.040 BY 150.640 ;
+  SIZE 300.800 BY 150.400 ;
   SYMMETRY X Y ;
   OBS
     LAYER Metal4 ;
-      RECT 0.000 0.000 313.040 150.640 ;
+      RECT 0.000 0.000 300.800 150.400 ;
   END
 END badapple_art
 END LIBRARY

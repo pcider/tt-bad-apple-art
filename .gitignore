@@ -19,3 +19,5 @@ yosys.log
 .ref/
 tools/media/
 tools/out/
+tools/__pycache__/
+docs/art-*.log

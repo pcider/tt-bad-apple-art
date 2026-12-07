@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# Read back macros/badapple_art.gds, rebuild every frame from art-layer polygons,
-# verify pixel-exact match against source frames, and export contact sheet PNG and GIF.
+# Read back Bad Apple!! art GDS, rebuild every frame from art-layer polygons,
+# verify pixel-exact match against source frames, and export whole-tile PNG,
+# contact sheet PNG, and animated GIF.
 
 import argparse
 import json
@@ -9,6 +10,13 @@ import struct
 import subprocess
 import sys
 import zlib
+
+TILE_SIZES_UM = {
+    '1x1': (346.64, 160.72),
+    '1x2': (346.64, 325.36),
+    '2x2': (711.20, 325.36),
+    '4x6': (1440.32, 1148.56),
+}
 
 
 def decode_gds_real8(raw):
@@ -38,7 +46,7 @@ def read_gds(path):
     while pos < n:
         if pos + 4 > n:
             raise ValueError('Truncated GDS record header')
-        rec_len, rec_type, data_type = struct.unpack_from('>HBB', data, pos)
+        rec_len, rec_type, _ = struct.unpack_from('>HBB', data, pos)
         if rec_len < 4 or pos + rec_len > n:
             raise ValueError(f'Invalid GDS record length {rec_len} at {pos}')
         payload = data[pos + 4:pos + rec_len]
@@ -101,16 +109,10 @@ def get_meta_layers(meta):
 
 def layer_sheet_tag(entry):
     name = entry.get('layer_name', '')
-    tag_map = {
-        'Metal3': 'm3',
-        'Metal4': 'm4',
-        'Metal5': 'm5',
-    }
+    tag_map = {'Metal3': 'm3', 'Metal4': 'm4', 'Metal5': 'm5'}
     if name in tag_map:
         return tag_map[name]
-    lay = entry['layer']
-    dt = entry['datatype']
-    return f'l{lay}_{dt}'
+    return f"l{entry['layer']}_{entry['datatype']}"
 
 
 def rebuild_frames_from_gds(gds_path, meta):
@@ -177,10 +179,34 @@ def rebuild_frames_from_gds(gds_path, meta):
     if not pr_found:
         raise ValueError(f'PR boundary {pr_layer} matching macro size not found in {gds_path}')
 
+    per_layer_results = []
+    has_explicit_boxes = any('frame_boxes' in e for e in layers_spec)
+
+    if has_explicit_boxes:
+        ordered = [None] * meta['n_frames']
+        for entry in layers_spec:
+            key = (entry['layer'], entry['datatype'])
+            canvas = canvases[key]
+            layer_frames = []
+            boxes = entry.get('frame_boxes', [])
+            order = entry.get('frame_order', list(range(len(boxes))))
+            for box, t_idx in zip(boxes, order):
+                bx, by, bw, bh = box['x'], box['y'], box['w'], box['h']
+                inner = [canvas[by + y][bx:bx + bw] for y in range(bh)]
+                layer_frames.append(inner)
+                ordered[t_idx] = inner
+            per_layer_results.append({
+                'entry': entry,
+                'frames': layer_frames,
+                'polygons': poly_counts[key],
+                'border_errors': 0,
+                'gutter_errors': 0,
+                'canvas': canvas,
+            })
+        return ordered, per_layer_results, user_per_dbu
+
     stride_x = frame_w + 3
     stride_y = frame_h + 3
-    per_layer_results = []
-
     for entry in layers_spec:
         key = (entry['layer'], entry['datatype'])
         canvas = canvases[key]
@@ -192,7 +218,6 @@ def rebuild_frames_from_gds(gds_path, meta):
             oy = gr * stride_y
             for gc in range(cols):
                 ox = gc * stride_x
-                # Check 1-pixel black outline around each frame
                 for dx in range(frame_w + 2):
                     if canvas[oy][ox + dx] != 1:
                         border_errors += 1
@@ -204,7 +229,6 @@ def rebuild_frames_from_gds(gds_path, meta):
                     if canvas[oy + dy][ox + frame_w + 1] != 1:
                         border_errors += 1
 
-                # Check 1-pixel white gutters between frames
                 if gc < cols - 1:
                     gx = ox + frame_w + 2
                     for dy in range(frame_h + 2):
@@ -216,9 +240,7 @@ def rebuild_frames_from_gds(gds_path, meta):
                         if canvas[gy][ox + dx] != 0:
                             gutter_errors += 1
 
-                inner = []
-                for y in range(frame_h):
-                    inner.append(canvas[oy + 1 + y][ox + 1:ox + 1 + frame_w])
+                inner = [canvas[oy + 1 + y][ox + 1:ox + 1 + frame_w] for y in range(frame_h)]
                 layer_frames.append(inner)
 
         per_layer_results.append({
@@ -227,9 +249,9 @@ def rebuild_frames_from_gds(gds_path, meta):
             'polygons': poly_counts[key],
             'border_errors': border_errors,
             'gutter_errors': gutter_errors,
+            'canvas': canvas,
         })
 
-    # Re-interleave per-layer frames back into chronological order.
     frames_per_layer = cols * rows
     n_layers = len(per_layer_results)
     interleaved = []
@@ -280,6 +302,106 @@ def write_png_rgb(path, width, height, rgb_rows):
         f.write(data)
 
 
+def write_tile_png(path, meta, per_layer_results, px_per_um=4.0):
+    die_w_um, die_h_um = TILE_SIZES_UM.get(meta.get('tile', '1x1'), (346.64, 160.72))
+    img_w = int(round(die_w_um * px_per_um))
+    img_h = int(round(die_h_um * px_per_um))
+
+    bg = (18, 22, 30)
+    rows_rgb = [bytearray(bg * img_w) for _ in range(img_h)]
+
+    def fill_um_rect(x0, y0, x1, y1, col):
+        ix0 = max(0, int(round(x0 * px_per_um)))
+        ix1 = min(img_w, int(round(x1 * px_per_um)))
+        iy0 = max(0, img_h - int(round(y1 * px_per_um)))
+        iy1 = min(img_h, img_h - int(round(y0 * px_per_um)))
+        r, g, b = col
+        for y in range(iy0, iy1):
+            row = rows_rgb[y]
+            for x in range(ix0, ix1):
+                p = x * 3
+                row[p] = r
+                row[p + 1] = g
+                row[p + 2] = b
+
+    # Core area tint
+    fill_um_rect(3.36, 3.92, die_w_um - 3.36, die_h_um - 3.92, (26, 31, 42))
+
+    # Show logic bay hint when soft obstructions are configured
+    if meta.get('pl_soft_obstructions'):
+        fill_um_rect(224.0, 3.92, die_w_um - 3.36, die_h_um - 3.92, (36, 46, 38))
+
+    # Vertical Metal4 PDN stripe pairs on left and right margins
+    for sx in (3.56, 6.86, 335.56, 338.86):
+        fill_um_rect(sx, 3.62, sx + 1.60, die_h_um - 3.62, (140, 62, 62))
+
+    # Top IO pin band
+    fill_um_rect(12.0, die_h_um - 1.5, die_w_um - 12.0, die_h_um, (85, 110, 145))
+
+    ox_um = meta['origin_nm'][0] / 1000.0
+    oy_um = meta['origin_nm'][1] / 1000.0
+    pitch_um = meta['pitch_nm'] / 1000.0
+    grid_w = meta['grid_w_px']
+    grid_h = meta['grid_h_px']
+
+    # Paint Metal3 first (cyan/blue), then Metal4 on top (bright gold), blend overlap
+    m3_canvas = None
+    m4_canvas = None
+    for res in per_layer_results:
+        lname = res['entry'].get('layer_name', '')
+        if lname == 'Metal3':
+            m3_canvas = res['canvas']
+        elif lname == 'Metal4':
+            m4_canvas = res['canvas']
+
+    for gy in range(grid_h):
+        y1_um = oy_um + (grid_h - gy) * pitch_um
+        y0_um = y1_um - pitch_um
+        iy0 = max(0, img_h - int(round(y1_um * px_per_um)))
+        iy1 = min(img_h, img_h - int(round(y0_um * px_per_um)))
+        if iy1 <= iy0:
+            iy1 = min(img_h, iy0 + 1)
+        m3_row = m3_canvas[gy] if m3_canvas is not None else None
+        m4_row = m4_canvas[gy] if m4_canvas is not None else None
+        for gx in range(grid_w):
+            v3 = m3_row[gx] if m3_row is not None else 0
+            v4 = m4_row[gx] if m4_row is not None else 0
+            if not v3 and not v4:
+                continue
+            if v4 and v3:
+                col = (240, 214, 120)
+            elif v4:
+                col = (242, 198, 72)
+            else:
+                col = (74, 178, 232)
+            x0_um = ox_um + gx * pitch_um
+            x1_um = x0_um + pitch_um
+            ix0 = max(0, int(round(x0_um * px_per_um)))
+            ix1 = min(img_w, int(round(x1_um * px_per_um)))
+            if ix1 <= ix0:
+                ix1 = min(img_w, ix0 + 1)
+            r, g, b = col
+            for y in range(iy0, iy1):
+                row = rows_rgb[y]
+                for x in range(ix0, ix1):
+                    p = x * 3
+                    row[p] = r
+                    row[p + 1] = g
+                    row[p + 2] = b
+
+    # Die outline border
+    for x in range(img_w):
+        for y in (0, img_h - 1):
+            p = x * 3
+            rows_rgb[y][p:p + 3] = bytes((180, 190, 205))
+    for y in range(img_h):
+        for x in (0, img_w - 1):
+            p = x * 3
+            rows_rgb[y][p:p + 3] = bytes((180, 190, 205))
+
+    write_png_rgb(path, img_w, img_h, rows_rgb)
+
+
 def write_contact_sheet(path, frames, frame_w, frame_h, max_frames=48, sheet_cols=8, scale=4):
     count = min(len(frames), max_frames)
     sheet_rows = (count + sheet_cols - 1) // sheet_cols
@@ -299,7 +421,6 @@ def write_contact_sheet(path, frames, frame_w, frame_h, max_frames=48, sheet_col
         sc = idx % sheet_cols
         ox = pad + sc * (cell_w + pad)
         oy = pad + sr * (cell_h + pad)
-        # Draw border rectangle
         for y in range(oy, oy + cell_h):
             row = rows_rgb[y]
             for x in range(ox, ox + cell_w):
@@ -326,7 +447,7 @@ def write_contact_sheet(path, frames, frame_w, frame_h, max_frames=48, sheet_col
     write_png_rgb(path, img_w, img_h, rows_rgb)
 
 
-def write_gif_ffmpeg(path, frames, frame_w, frame_h, fps=10, scale=8):
+def write_gif_ffmpeg(path, frames, frame_w, frame_h, fps=10, scale=6):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     raw = bytearray()
     for frame in frames:
@@ -360,25 +481,29 @@ def write_gif_ffmpeg(path, frames, frame_w, frame_h, fps=10, scale=8):
 
 def main():
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    parser = argparse.ArgumentParser(description='Verify GDS art round-trip and export PNG contact sheet and GIF')
+    parser = argparse.ArgumentParser(description='Verify GDS art round-trip and export tile PNG, contact sheet, and GIF')
     parser.add_argument('--gds', default=os.path.join(repo_root, 'macros', 'badapple_art.gds'))
-    parser.add_argument('--meta', default=None, help='Grid metadata (default: the .json next to the GDS)')
-    parser.add_argument('--source-bin', default=None, help='Source frames from gen_art.py; if missing, render only')
+    parser.add_argument('--meta', default=None)
+    parser.add_argument('--source-bin', default=None)
+    parser.add_argument('--tile-png', default=None)
     parser.add_argument('--contact-sheet', default=None)
-    parser.add_argument('--per-layer-sheets', action='store_true', help='Also write per-layer contact sheets (default on when >1 layer)')
+    parser.add_argument('--per-layer-sheets', action='store_true')
     parser.add_argument('--gif', default=None)
     parser.add_argument('--fps', type=int, default=10)
     args = parser.parse_args()
 
     stem = os.path.splitext(os.path.abspath(args.gds))[0]
-    suffix = os.path.basename(stem)[len('badapple_art'):]
+    base = os.path.basename(stem)
+    suffix = base[len('badapple_art'):] if base.startswith('badapple_art') else '_' + base
     out_dir = os.path.join(repo_root, 'tools', 'out')
     args.meta = args.meta or stem + '.json'
     args.source_bin = args.source_bin or os.path.join(out_dir, f'source_frames{suffix}.bin')
+    args.tile_png = args.tile_png or os.path.join(out_dir, f'tile{suffix}.png')
     args.contact_sheet = args.contact_sheet or os.path.join(out_dir, f'contact_sheet{suffix}.png')
     args.gif = args.gif or os.path.join(out_dir, f'badapple_from_gds{suffix}.gif')
-    os.makedirs(os.path.dirname(os.path.abspath(args.contact_sheet)), exist_ok=True)
-    os.makedirs(os.path.dirname(os.path.abspath(args.gif)), exist_ok=True)
+
+    for p in (args.tile_png, args.contact_sheet, args.gif):
+        os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
 
     with open(args.meta, 'r') as f:
         meta = json.load(f)
@@ -394,11 +519,9 @@ def main():
         print(f'No source frames at {args.source_bin}: render only (run tools/gen_art.py to compare)')
 
     n_layers = len(per_layer_results)
-    layer_mismatches = [0] * n_layers
     mismatches = 0
     total_pixels = meta['n_frames'] * meta['frame_w'] * meta['frame_h']
     for idx in range(meta['n_frames']):
-        li = idx % n_layers
         gf = gds_frames[idx]
         sf = src_frames[idx]
         for y in range(meta['frame_h']):
@@ -407,17 +530,18 @@ def main():
             for x in range(meta['frame_w']):
                 if gr[x] != sr[x]:
                     mismatches += 1
-                    layer_mismatches[li] += 1
 
+    write_tile_png(args.tile_png, meta, per_layer_results)
     write_contact_sheet(args.contact_sheet, gds_frames, meta['frame_w'], meta['frame_h'])
-    write_gif_ffmpeg(args.gif, gds_frames, meta['frame_w'], meta['frame_h'], fps=args.fps)
+    gif_scale = 8 if meta['frame_w'] <= 32 else (6 if meta['frame_w'] <= 48 else 4)
+    write_gif_ffmpeg(args.gif, gds_frames, meta['frame_w'], meta['frame_h'], fps=args.fps, scale=gif_scale)
 
-    written_paths = [args.contact_sheet, args.gif]
+    written_paths = [args.tile_png, args.contact_sheet, args.gif]
     if args.per_layer_sheets or n_layers > 1:
         sheet_dir = os.path.dirname(os.path.abspath(args.contact_sheet))
         for res in per_layer_results:
             tag = layer_sheet_tag(res['entry'])
-            layer_sheet_path = os.path.join(sheet_dir, f'contact_sheet_{tag}.png')
+            layer_sheet_path = os.path.join(sheet_dir, f'contact_sheet{suffix}_{tag}.png')
             write_contact_sheet(layer_sheet_path, res['frames'], meta['frame_w'], meta['frame_h'], max_frames=48)
             written_paths.append(layer_sheet_path)
 
@@ -425,19 +549,14 @@ def main():
     total_border_err = sum(r['border_errors'] for r in per_layer_results)
     total_gutter_err = sum(r['gutter_errors'] for r in per_layer_results)
 
-    for li, res in enumerate(per_layer_results):
+    for res in per_layer_results:
         entry = res['entry']
         lname = entry.get('layer_name', 'Layer')
         gl = entry['layer']
         gd = entry['datatype']
-        lframes = len(res['frames'])
-        lpolys = res['polygons']
-        lberr = res['border_errors']
-        lgerr = res['gutter_errors']
-        lmis = layer_mismatches[li]
         print(
-            f'LAYER {lname}({gl}/{gd}): frames={lframes} polygons={lpolys} '
-            f'mismatches={lmis} border_errors={lberr} gutter_errors={lgerr}'
+            f'LAYER {lname}({gl}/{gd}): frames={len(res["frames"])} polygons={res["polygons"]} '
+            f'border_errors={res["border_errors"]} gutter_errors={res["gutter_errors"]}'
         )
 
     print(
