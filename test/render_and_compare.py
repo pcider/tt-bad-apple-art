@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # Converts raw 640x480 monochrome frames from tb_video.v into PNGs using only
 # Python stdlib (zlib + struct) and compares them pixel-exact against the
-# reference renderer in tools/gen_video_rom.py.
+# reference renderer in tools/gen_video_rom.py (checkerboard interlace: the
+# picture at half-frame h merges half-frames h and h - 1, then Scale2x).
+# test/out/manifest.txt gives each frame's song ticks since reset or wrap and
+# the half-frame index the RTL held; both are checked against the reference.
 
 import json
 import os
@@ -37,20 +40,17 @@ def main():
     with open(params_path, 'r') as f:
         params = json.load(f)
 
-    ticks_per_kf = params['ticks_per_kf']
-    n_kf = params['keyframes']
-
-    cases = [
-        ('frame_014s', 168000),
-        ('frame_029s', 348000),
-        ('frame_060s', 720000),
-        ('frame_121s', 1452000),
-    ]
+    with open(os.path.join(ROOT, 'test', 'out', 'manifest.txt')) as f:
+        cases = [ln.split() for ln in f if ln.strip()]
 
     total_mismatches = 0
     total_pixels = 0
+    index_errors = 0
+    nonblank = 0
 
-    for name, song_ticks in cases:
+    for name, rel_ticks, rtl_h in cases:
+        rel_ticks = int(rel_ticks)
+        rtl_h = int(rtl_h)
         raw_path = os.path.join(ROOT, 'test', 'out', name + '.raw')
         png_path = os.path.join(ROOT, 'test', 'out', name + '.png')
         with open(raw_path, 'rb') as f:
@@ -61,8 +61,10 @@ def main():
         sim_rows = [sim_bytes[y * 640:(y + 1) * 640] for y in range(480)]
         write_gray_png(png_path, 640, 480, sim_rows)
 
-        kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+        h = gen_video_rom.checker_index_for_tick(params, rel_ticks)
+        if h != rtl_h:
+            index_errors += 1
+        ref_rows = gen_video_rom.render_vga_frame_from_params(params, h)
 
         mismatches = 0
         for y in range(480):
@@ -72,16 +74,18 @@ def main():
                 for x in range(640):
                     if sr[x] != rr[x]:
                         mismatches += 1
+        if any(b for b in sim_bytes):
+            nonblank += 1
         total_mismatches += mismatches
         total_pixels += 640 * 480
-        print('FRAME %s (t=%.1fs, kf=%d): mismatches=%d -> %s' % (
-            name, song_ticks / 12000.0, kf_idx, mismatches, png_path
+        print('FRAME %-22s ticks=%7d half-frame ref=%3d rtl=%3d mismatches=%d' % (
+            name, rel_ticks, h, rtl_h, mismatches
         ))
 
-    print('VIDEO_COMPARE: frames=%d pixels=%d total_mismatches=%d' % (
-        len(cases), total_pixels, total_mismatches
+    print('VIDEO_COMPARE: frames=%d (%d not all black) pixels=%d total_mismatches=%d index_errors=%d' % (
+        len(cases), nonblank, total_pixels, total_mismatches, index_errors
     ))
-    if total_mismatches != 0:
+    if total_mismatches != 0 or index_errors != 0 or not cases:
         print('VIDEO_COMPARE: FAIL')
         return 1
     print('VIDEO_COMPARE: PASS')

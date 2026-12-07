@@ -6,6 +6,7 @@ cd "$ROOT_DIR"
 
 mkdir -p test/out .scratch/tmp
 export TMPDIR="$ROOT_DIR/.scratch/tmp"
+rm -f test/out/*.raw test/out/manifest.txt
 
 iverilog -g2005 -Wall -o .scratch/tmp/tb_video.vvp \
     src/project.v \
@@ -16,5 +17,6 @@ iverilog -g2005 -Wall -o .scratch/tmp/tb_video.vvp \
     src/video_rom.v \
     test/tb_video.v
 
-vvp .scratch/tmp/tb_video.vvp
+vvp -n .scratch/tmp/tb_video.vvp | tee .scratch/tmp/tb_video.log
+grep -q 'TB_VIDEO: DONE' .scratch/tmp/tb_video.log
 python3 test/render_and_compare.py
