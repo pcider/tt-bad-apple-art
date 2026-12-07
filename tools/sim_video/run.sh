@@ -27,6 +27,7 @@ echo "=== 1. Build Verilator simulator (--threads 1, -O3, -fno-case, LTO) ==="
     src/vga_sync.v \
     src/video_core.v \
     src/video_rom.v \
+    src/schedule_rom.v \
     tools/sim_video/sim_main.cpp
 
 echo "=== 2. Simulate full 220.07 s (219.07 s song + 1 s) at 60 fps + 48 kHz WAV ==="

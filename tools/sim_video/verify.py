@@ -7,7 +7,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
-import gen_video_rom
+import gen_seg_rom
 
 WIDTH = 640
 HEIGHT = 480
@@ -19,9 +19,6 @@ def check_frames(frame_specs):
     params_path = os.path.join(ROOT, 'tools', 'video_params.json')
     with open(params_path, 'r') as f:
         params = json.load(f)
-
-    ticks_per_kf = params['ticks_per_kf']
-    n_kf = params['keyframes']
 
     total_mismatches = 0
     total_rgb_err = 0
@@ -37,8 +34,9 @@ def check_frames(frame_specs):
             raise ValueError('unexpected rgb24 size for %s: %d' % (path, len(raw)))
 
         song_ticks = int(sec * F_CLK // SONG_DIV)
-        kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+        seg = gen_seg_rom.segment_for_tick(params, song_ticks)
+        frame_id = params['frame_ids'][seg]
+        ref_rows = gen_seg_rom.render_vga_frame_from_params(params, seg)
 
         mismatches = 0
         rgb_err = 0
@@ -58,8 +56,8 @@ def check_frames(frame_specs):
         total_mismatches += mismatches
         total_rgb_err += rgb_err
         total_pixels += WIDTH * HEIGHT
-        print('PIXEL_CHECK t=%.1fs kf=%d mismatches=%d rgb_err=%d path=%s' % (
-            sec, kf_idx, mismatches, rgb_err, path
+        print('PIXEL_CHECK t=%.1fs seg=%d frame=%d mismatches=%d rgb_err=%d path=%s' % (
+            sec, seg, frame_id, mismatches, rgb_err, path
         ))
 
     print('PIXEL_CHECK_SUMMARY: frames=%d pixels=%d total_mismatches=%d total_rgb_err=%d' % (

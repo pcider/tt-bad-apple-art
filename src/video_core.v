@@ -2,12 +2,22 @@
  * Copyright (c) 2026 cider
  * SPDX-License-Identifier: Apache-2.0
  *
- * Strategy 5 racing-the-beam video engine:
- * - Derives keyframe index directly from the 12 kHz song clock enable.
- * - Reads one coarse row at a time from video_rom into registered row buffers
- *   (row_cur, row_nb), keeping ROM timing isolated to a single clock period.
- * - Applies symmetric 4-neighbor Scale2x/EPX corner rounding and scales to
- *   640x480 VGA with optional centered black borders.
+ * Racing-the-beam video engine for the 56-frame / 237-segment Bad Apple ROM:
+ * - schedule_rom maps a segment index to a 6-bit stored frame id and an
+ *   8-bit duration in 1/30 s moments.
+ * - A moment is 400 ticks of the 12 kHz song enable on average.  The real
+ *   enable is 25,175,000 / 2098 Hz, so the start tick of moment k is
+ *   floor(k * 1258750 / 3147).  A 12-bit phase accumulator shortens a moment
+ *   by one tick whenever 50/3147 wraps, which reproduces that boundary
+ *   exactly instead of drifting one moment behind over 219 s.
+ * - The segment index and the frame id it points at are latched into the
+ *   picture path once per VGA frame during vertical blanking, so a segment
+ *   change never tears the visible frame.
+ * - video_rom stores 56 frames as twelve 16-bit rows and is read one row per
+ *   scanline into a registered row buffer.  The output is plain 16x12 blocks
+ *   of 40x40 pixels: no Scale2x and no second row buffer.
+ * - Every counter is gated by song_en, so pause freezes song and video
+ *   together while VGA sync keeps running.
  */
 
 `default_nettype none
@@ -27,167 +37,187 @@ module video_core (
     output reg        vsync_out
 );
 
-  // Parameters exported as constant wires by the generated video_rom.v
-  wire [8:0]  n_kf_m1;
-  wire [8:0]  kf_mask;
-  wire [15:0] ticks_per_kf_m1;
+  // Geometry constants exported by the generated video_rom.v
+  wire [7:0]  n_seg_m1;
   wire [4:0]  w_lo_m1;
   wire [4:0]  h_lo_m1;
-  wire [31:0] w_mask;
-  wire [4:0]  scale_m1;
+  wire [15:0] w_mask;
+  wire [5:0]  scale_m1;
   wire [9:0]  x_off;
   wire [9:0]  x_end;
   wire [9:0]  y_off;
   wire [9:0]  y_end;
 
   video_rom_cfg cfg_i (
-      .n_kf_m1        (n_kf_m1),
-      .kf_mask        (kf_mask),
-      .ticks_per_kf_m1(ticks_per_kf_m1),
-      .w_lo_m1        (w_lo_m1),
-      .h_lo_m1        (h_lo_m1),
-      .w_mask         (w_mask),
-      .scale_m1       (scale_m1),
-      .x_off          (x_off),
-      .x_end          (x_end),
-      .y_off          (y_off),
-      .y_end          (y_end)
+      .n_seg_m1(n_seg_m1),
+      .w_lo_m1 (w_lo_m1),
+      .h_lo_m1 (h_lo_m1),
+      .w_mask  (w_mask),
+      .scale_m1(scale_m1),
+      .x_off   (x_off),
+      .x_end   (x_end),
+      .y_off   (y_off),
+      .y_end   (y_end)
   );
 
-  // Song-locked video time base (freezes whenever song_en is gated by pause)
-  reg [15:0] kf_tick;
-  reg [8:0]  kf_song;
+  // Segment schedule: current segment, its frame id and its duration in moments
+  reg [7:0]  seg;
+  wire [5:0] sched_frame;
+  wire [7:0] sched_dur;
 
-  // Tear-free keyframe index latched once per VGA frame during vertical blank
-  reg [8:0]  rom_kf;
-  reg [4:0]  rom_y;
-  wire [31:0] rom_data;
+  schedule_rom sched_i (
+      .seg     (seg),
+      .frame_id(sched_frame),
+      .dur     (sched_dur)
+  );
+
+  reg [5:0] cur_frame;
+  reg [7:0] cur_dur_m1;
+  reg       sched_load;
+
+  // Song-locked video time base.  A moment is 399 or 400 song ticks; the
+  // phase accumulator reproduces floor(k * 1258750 / 3147) exactly.
+  reg [8:0]  moment_tick;
+  reg [7:0]  unit_tick;
+  reg [11:0] phase;
+
+  wire moment_short = (phase < 12'd50);
+  wire [8:0] moment_last = moment_short ? 9'd398 : 9'd399;
+
+  // Tear-free frame latch and registered row buffer
+  reg [5:0]  rom_kf;
+  reg [3:0]  rom_y;
+  wire [15:0] rom_data;
 
   video_rom rom_i (
-      .kf (rom_kf),
-      .y  (rom_y),
-      .row(rom_data)
+      .frame(rom_kf),
+      .row  (rom_y),
+      .data (rom_data)
   );
 
-  // Registered coarse row buffers (unused high bits optimized away by synthesis)
-  reg [31:0] row_cur;
-  reg [31:0] row_nb;
+  reg [15:0] row_cur;
 
-  // Effective coordinate and pixel-repeat counters
-  reg [4:0] x_sub;
-  reg [5:0] eff_x;
-  reg [4:0] y_sub;
-  reg [5:0] eff_y;
+  // Plain block counters: 40 pixels per coarse column, 40 lines per row
+  reg [5:0] x_sub;
+  reg [3:0] x_lo;
+  reg [5:0] y_sub;
+  reg [3:0] y_lo;
 
   wire in_x   = (hx >= x_off) && (hx < x_end);
   wire in_y   = (vy >= y_off) && (vy < y_end);
   wire in_vid = active_in && in_x && in_y;
 
-  wire [4:0] lx     = eff_x[5:1];
-  wire       x_half = eff_x[0];
-  wire [4:0] ly     = eff_y[5:1];
-  wire       y_half = eff_y[0];
+  // Row to preload during the current line.  The next line is blank above the
+  // active area; vy == 524 preloads row 0 of the frame just latched.
+  wire [3:0] pref_row = (vy == 10'd524) ? 4'd0 :
+                        ((vy < 10'd479) && (y_sub == 6'd39)) ? (y_lo + 4'd1) :
+                        y_lo;
 
-  wire [4:0] nx = x_half ? ((lx == w_lo_m1) ? lx : (lx + 5'd1))
-                         : ((lx == 5'd0)    ? 5'd0 : (lx - 5'd1));
-
-  wire [4:0] ly_next = (ly == h_lo_m1) ? ly : (ly + 5'd1);
-
-  // Symmetric 4-neighbor Scale2x/EPX smoother reading only registered row buffers
-  wire c_px  = row_cur[lx];
-  wire h_nb  = row_cur[nx];
-  wire v_nb  = row_nb[lx];
-  wire d_nb  = row_nb[nx];
-  wire smooth_px = ((h_nb == v_nb) && (h_nb == d_nb)) ? h_nb : c_px;
-  wire vis_px    = in_vid ? smooth_px : 1'b0;
+  wire vis_px = in_vid ? row_cur[x_lo] : 1'b0;
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      kf_tick   <= 16'd0;
-      kf_song   <= 9'd0;
-      rom_kf    <= 9'd0;
-      rom_y     <= 5'd0;
-      row_cur   <= 32'd0;
-      row_nb    <= 32'd0;
-      x_sub     <= 5'd0;
-      eff_x     <= 6'd0;
-      y_sub     <= 5'd0;
-      eff_y     <= 6'd0;
-      px_out    <= 1'b0;
-      hsync_out <= 1'b1;
-      vsync_out <= 1'b1;
+      seg        <= 8'd0;
+      sched_load <= 1'b1;
+      cur_frame  <= 6'd0;
+      cur_dur_m1 <= 8'd0;
+      moment_tick <= 9'd0;
+      unit_tick   <= 8'd0;
+      phase       <= 12'd0;
+      rom_kf      <= 6'd0;
+      rom_y       <= 4'd0;
+      row_cur     <= 16'd0;
+      x_sub       <= 6'd0;
+      x_lo        <= 4'd0;
+      y_sub       <= 6'd0;
+      y_lo        <= 4'd0;
+      px_out      <= 1'b0;
+      hsync_out   <= 1'b1;
+      vsync_out   <= 1'b1;
     end else begin
-      // 1. Song-locked keyframe progression
+      // 1. Load the schedule entry for the segment selected last cycle.
+      // The one-cycle lookup delay is far shorter than a VGA frame and the
+      // picture path only samples cur_frame during vertical blanking.
+      if (sched_load) begin
+        cur_frame  <= sched_frame;
+        cur_dur_m1 <= sched_dur - 8'd1;
+        sched_load <= 1'b0;
+      end
+
+      // 2. Song-locked segment progression
       if (song_wrap) begin
-        kf_tick <= 16'd0;
-        kf_song <= 9'd0;
+        seg         <= 8'd0;
+        sched_load  <= 1'b1;
+        moment_tick <= 9'd0;
+        unit_tick   <= 8'd0;
+        phase       <= 12'd0;
       end else if (song_en) begin
-        if (kf_tick == ticks_per_kf_m1) begin
-          kf_tick <= 16'd0;
-          if (kf_song < n_kf_m1) begin
-            kf_song <= (kf_song + 9'd1) & kf_mask;
+        if (moment_tick == moment_last) begin
+          moment_tick <= 9'd0;
+          phase <= moment_short ? (phase + 12'd3097) : (phase - 12'd50);
+          if (unit_tick == cur_dur_m1) begin
+            unit_tick <= 8'd0;
+            if (seg < n_seg_m1) begin
+              seg        <= seg + 8'd1;
+              sched_load <= 1'b1;
+            end
+          end else begin
+            unit_tick <= unit_tick + 8'd1;
           end
         end else begin
-          kf_tick <= kf_tick + 16'd1;
+          moment_tick <= moment_tick + 9'd1;
         end
       end
 
-      // 2. Horizontal effective coordinate counter
-      if ((hx == 10'd799) || (hx < x_off)) begin
-        x_sub <= 5'd0;
-        eff_x <= 6'd0;
+      // 3. Horizontal block counter: 40 pixels per coarse column
+      if (hx == 10'd799) begin
+        x_sub <= 6'd0;
+        x_lo  <= 4'd0;
       end else if (in_x) begin
-        if (x_sub == scale_m1) begin
-          x_sub <= 5'd0;
-          eff_x <= eff_x + 6'd1;
+        if (x_sub == 6'd39) begin
+          x_sub <= 6'd0;
+          x_lo  <= x_lo + 4'd1;
         end else begin
-          x_sub <= x_sub + 5'd1;
+          x_sub <= x_sub + 6'd1;
         end
       end
 
-      // 3. Vertical effective coordinate counter
+      // 4. Vertical block counter: 40 lines per coarse row
       if (hx == 10'd799) begin
         if (vy == 10'd524) begin
-          y_sub <= 5'd0;
-          eff_y <= 6'd0;
-        end else if (in_y) begin
-          if (y_sub == scale_m1) begin
-            y_sub <= 5'd0;
-            eff_y <= eff_y + 6'd1;
+          y_sub <= 6'd0;
+          y_lo  <= 4'd0;
+        end else if (vy < 10'd480) begin
+          if (y_sub == 6'd39) begin
+            y_sub <= 6'd0;
+            y_lo  <= y_lo + 4'd1;
           end else begin
-            y_sub <= y_sub + 5'd1;
+            y_sub <= y_sub + 6'd1;
           end
         end
       end
 
-      // 4. Registered ROM prefetch and row-buffer swap during blanking
-      if ((vy == 10'd522) && (hx == 10'd0)) begin
-        rom_kf <= kf_song & kf_mask;
-        rom_y  <= 5'd0;
-      end else if ((vy == 10'd522) && (hx == 10'd4)) begin
+      // 5. Row prefetch during blanking, then swap the row buffer at the end
+      // of the line so the next line starts with a valid registered row.
+      if (hx == 10'd700) begin
+        rom_y <= pref_row;
+      end else if (hx == 10'd799) begin
         row_cur <= rom_data & w_mask;
-        row_nb  <= rom_data & w_mask;
-      end else if (in_y && (y_sub == scale_m1)) begin
-        if (!y_half) begin
-          if (hx == 10'd680) begin
-            rom_y <= ly_next;
-          end else if (hx == 10'd700) begin
-            row_nb <= rom_data & w_mask;
-          end
-        end else begin
-          if (hx == 10'd700) begin
-            row_cur <= row_nb & w_mask;
-            row_nb  <= row_cur & w_mask;
-          end
-        end
       end
 
-      // 5. Registered VGA outputs (1-cycle aligned with sync)
+      // 6. Tear-free frame latch once per VGA frame during vertical blanking
+      if ((vy == 10'd522) && (hx == 10'd0)) begin
+        rom_kf <= cur_frame;
+      end
+
+      // 7. Registered VGA outputs
       px_out    <= vis_px;
       hsync_out <= hsync_in;
       vsync_out <= vsync_in;
     end
   end
+
+  wire _unused = &{w_lo_m1, h_lo_m1, scale_m1, 1'b0};
 
 endmodule
 

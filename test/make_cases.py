@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Pick RTL capture timestamps for the 56-frame / 237-segment video ROM.
+
+Writes test/out/cases.txt with lines "ticks expected_seg expected_frame".
+The cases cover the start, the first short moment, the shortest (one moment)
+segments at their start, one tick in, and the first tick after they end, a
+mid-song point, a long hold, the last segment, and the song end where the
+schedule has run out.
+"""
+
+import bisect
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import gen_seg_rom  # noqa: E402
+
+
+def main():
+    with open(os.path.join(ROOT, 'tools', 'video_params.json')) as f:
+        params = json.load(f)
+
+    starts = params['starts']
+    durs = params['durations']
+    frame_ids = params['frame_ids']
+    num = params['moment_num']
+    den = params['moment_den']
+    moments = params['moments']
+
+    def tick_of_moment(k):
+        return (int(k) * num) // den
+
+    def seg_for_tick(t):
+        m = ((int(t) + 1) * den - 1) // num
+        j = bisect.bisect_right(starts, m) - 1
+        if j < 0:
+            j = 0
+        if j >= len(starts):
+            j = len(starts) - 1
+        return j
+
+    seg_start = [tick_of_moment(s) for s in starts]
+    seg_end = [tick_of_moment(s + d) - 1 for s, d in zip(starts, durs)]
+    schedule_end = tick_of_moment(moments)
+
+    picks = []
+
+    def add(t, why):
+        t = int(t)
+        if t < 0:
+            t = 0
+        picks.append((t, why))
+
+    add(0, 'start')
+    add(tick_of_moment(1), 'after-first-short-moment')
+    add(tick_of_moment(62) - 1, 'before-short-moment-62')
+    add(tick_of_moment(62), 'short-moment-62')
+    add(tick_of_moment(62) + 1, 'after-short-moment-62')
+
+    short_segs = [j for j, d in enumerate(durs) if d == 1]
+    for j in short_segs[:4]:
+        add(seg_start[j], 'one-moment-start-%d' % j)
+        add(seg_start[j] + 1, 'one-moment-tick-%d' % j)
+        add(seg_end[j] + 1, 'after-one-moment-%d' % j)
+
+    # Segment 147 is one moment long and starts on a 399-tick moment, so it
+    # pins both the one-moment run and the fractional moment boundary.
+    for j in (18, 147):
+        add(seg_start[j] - 1, 'before-short-start-%d' % j)
+        add(seg_start[j], 'short-start-%d' % j)
+        add(seg_start[j] + 1, 'short-start-tick-%d' % j)
+    add(seg_end[147], 'last-tick-one-moment-147')
+    add(seg_end[147] + 1, 'after-one-moment-147')
+
+    long_seg = max(range(len(durs)), key=lambda j: durs[j])
+    add((seg_start[long_seg] + seg_end[long_seg]) // 2, 'long-hold-%d' % long_seg)
+    add(1200000, 'mid-song')
+    add(seg_start[-1], 'last-segment-start')
+    add(tick_of_moment(moments - 1), 'last-moment-start')
+    add(schedule_end, 'schedule-end')
+    add(schedule_end + 20, 'post-schedule')
+
+    seen = set()
+    cases = []
+    for t, why in sorted(picks):
+        if t in seen:
+            continue
+        seen.add(t)
+        seg = seg_for_tick(t)
+        cases.append((t, seg, frame_ids[seg]))
+    os.makedirs(os.path.join(ROOT, 'test', 'out'), exist_ok=True)
+    with open(os.path.join(ROOT, 'test', 'out', 'cases.txt'), 'w') as f:
+        for t, seg, fid in cases:
+            f.write('%d %d %d\n' % (t, seg, fid))
+    for t, seg, fid in cases:
+        print('CASE t=%d seg=%d frame=%d' % (t, seg, fid))
+    print('CASES: %d (schedule %d segments, %d moments, end tick %d)'
+          % (len(cases), len(durs), moments, schedule_end))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

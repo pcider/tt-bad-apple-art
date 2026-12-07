@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-# Generator for Bad Apple!! gate-level video ROM and parameter metadata.
+# Generator for the earlier 131-frame Scale2x design and parameter metadata.
 # Reads 80x60 1-bit frames (600 bytes/frame, MSB first) and emits src/video_rom.v
 # plus a JSON file of parameters and quality metrics.
+#
+# NOTE: the shipped design is the 56-frame / 237-segment plain-block ROM from
+# tools/gen_seg_rom.py.  This generator is kept for the 131-frame Scale2x
+# comparison and would overwrite src/video_rom.v if run.
 
 import argparse
 import json
