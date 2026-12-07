@@ -18,7 +18,7 @@
   "GRT_ALLOW_CONGESTION": 1,
   "FP_IO_HLENGTH": 2,
   "FP_IO_VLENGTH": 2,
-  "FP_PDN_VPITCH": 38.87,
+  "FP_PDN_VPITCH": 332.0,
   "RUN_CTS": 1,
   "FP_PDN_MULTILAYER": 0,
   "MAGIC_DEF_LABELS": 0,
@@ -32,5 +32,30 @@
   "MAX_TRANSITION_CONSTRAINT": 4,
   "RUN_POST_GRT_DESIGN_REPAIR": true,
   "GPL_CELL_PADDING": 2,
-  "DPL_CELL_PADDING": 1
+  "DPL_CELL_PADDING": 1,
+  "MACROS": {
+    "badapple_art": {
+      "instances": {
+        "u_art": {
+          "location": [
+            16.52,
+            4.5
+          ],
+          "orientation": "N"
+        }
+      },
+      "gds": [
+        "dir::../macros/badapple_art.gds"
+      ],
+      "lef": [
+        "dir::../macros/badapple_art.lef"
+      ]
+    }
+  },
+  "IGNORE_DISCONNECTED_MODULES": [
+    "badapple_art",
+    "u_art"
+  ],
+  "ERROR_ON_DISCONNECTED_PINS": false,
+  "FP_PDN_VOFFSET": 1.0
 }

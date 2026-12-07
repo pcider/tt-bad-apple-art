@@ -102,6 +102,8 @@ module tt_um_pcider_bad_apple_vga #(
 
   wire _unused = &{ena, ui_in[7:1], uio_in, player_out[7:1], 1'b0};
 
+  (* keep *) badapple_art u_art ();
+
 endmodule
 
 `default_nettype wire
