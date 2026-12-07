@@ -19,6 +19,8 @@
   "CTS_APPLY_NDR": "none",
   "MAX_TRANSITION_CONSTRAINT": 4,
   "MAX_FANOUT_CONSTRAINT": 16,
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 15,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
