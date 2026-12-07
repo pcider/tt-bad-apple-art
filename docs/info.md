@@ -86,6 +86,12 @@ Ideas that did not pay off: picking octaves by tapping divider bits (a1k0n's tri
 
 For an add-on synth the player also exports `note_start` (one-tick strobe, with `ce`, when a note or rest starts) and `note_div` (the divider of the sounding note; period `note_div + 1` ticks, 0 = rest). The top level leaves both unconnected, so they cost nothing.
 
+## Silicon art in Metal4
+
+The layout carries 575 small Bad Apple!! frames (32x24 pixels at a 0.40 um pitch, as film strips) drawn in Metal4 after place and route. The art pixels are floating metal placed only where they keep the GF180 spacing (0.30 um) from every routed Metal4 wire, via and power stripe, so routing and timing are untouched; the chip's own vertical Metal4 wiring shows through the art. The project is therefore submitted as a custom GDS (`gds/`, `lef/`, `gl/` from the same build, `.github/workflows/gds.yaml` uses `tt-gds-action/custom_gds`).
+
+Checked before submission: Tiny Tapeout precheck 13/13 on the final GDS (including the full KLayout GF180 DRC), and LVS extracted from the final GDS (not the DEF) against the powered netlist: circuits match uniquely.
+
 ## Credits
 
 - **Song player**: Adapted from [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple) (Apache-2.0).
