@@ -94,3 +94,12 @@ And post-build precheck:
 ~/tools/tt-harden/tt-precheck.sh art-dense40
 ~/tools/tt-harden/tt-precheck.sh art-m3m4-split
 ```
+
+## 5. Build results (local Tiny Tapeout GF flow, LibreLane 3.0.14)
+
+| Build | Art | Frames | Result | Cells in core | Setup slack typical / worst |
+|---|---|---:|---|---:|---|
+| art-dense40 (repo default `src/config.json`) | Metal4, 0.40 um pitch, 48x36 film strips + BAD APPLE!! / MAX | 105 | 0 routing/DRC/LVS/antenna errors, precheck 13/13 | 30.5% | +74.8 / +48.8 ns |
+| art-m3m4-split (`configs/config_m3m4_split.json`) | Metal4 + Metal3, 0.56 um pitch, 32x24 + BAD APPLE!! / MAX GF180 | 234 | 0 routing/DRC/LVS/antenna errors, precheck 13/13 | 30.5% | +72.9 / +44.6 ns |
+
+To build the two-layer variant, copy `configs/config_m3m4_split.json` over `src/config.json` (it differs only in `MACROS` (the `badapple_art_m3m4_split` macro at `[16.8, 4.54]`), `PL_SOFT_OBSTRUCTIONS: [[3.36, 3.92, 224.0, 148.0]]` and `PL_TARGET_DENSITY_PCT: 65`).
