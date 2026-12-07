@@ -16,6 +16,18 @@
   "PL_TARGET_DENSITY_PCT": 65,
   "PL_ROUTABILITY_DRIVEN": 1,
   "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
+  "CTS_APPLY_NDR": "none",
+  "RSZ_CORNERS": [
+    "nom_tt_025C_3v30",
+    "max_tt_025C_3v30",
+    "min_tt_025C_3v30",
+    "nom_ff_n40C_3v60",
+    "min_ff_n40C_3v60"
+  ],
+  "MAX_TRANSITION_CONSTRAINT": 8.5,
+  "MAX_FANOUT_CONSTRAINT": 20,
+  "DESIGN_REPAIR_MAX_SLEW_PCT": 0,
+  "DESIGN_REPAIR_MAX_CAP_PCT": 0,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
