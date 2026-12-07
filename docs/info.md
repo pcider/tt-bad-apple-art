@@ -37,6 +37,10 @@ Two alternate macros are also committed under `macros/`:
 
 See `docs/ART-NOTES.md` for full GF180 constraint notes, candidate comparison, and local hardening build tracking (`art-dense40` and `art-m3m4-split`).
 
+### Silicon art in Metal4
+
+The submitted layout adds 42 more Bad Apple!! frames around the art macro, drawn in Metal4 after place and route: 18 frames of 16x12 pixels and 24 frames of 12x9 pixels at the same 0.40 um pitch, as film strips with sprocket holes in the free band along the top edge, between the pin wires. 32x24 frames do not fit there, because the macro leaves at most about 7.5 um of free Metal4 height. The new pixels are floating metal kept 0.31 um from every routed Metal4 wire, via, pin and the macro, inside the LEF Metal4 obstruction, so routing and timing are untouched. The frames are picked from between the macro's 207 frames, so none repeats. Metal4 coverage goes from 44.4% to 46.1% of the tile. The project is therefore submitted as a custom GDS (`gds/`, `lef/` and `gl/` from the same build; `.github/workflows/gds.yaml` uses `tt-gds-action/custom_gds`).
+
 ### How to view
 
 - Open the hardened tile GDS (or `macros/badapple_art.gds`) in KLayout or the Tiny Tapeout 3D GDS viewer and inspect layer `Metal4` (`46/0`), plus `Metal3` (`42/0`) for `macros/badapple_art_m3m4_split.gds`.
