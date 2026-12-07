@@ -55,3 +55,42 @@ Sources checked locally and online:
   - `iverilog -g2012 -Wall` + `vvp` running `test/compare_tb.v` against `tt03_ref_player`: `COMPARE: ticks=3000000 mismatches=0 pin_errors=0 toggles=81732`, `COMPARE: PASS`.
   - `verilator --lint-only -Wall -Wno-DECLFILENAME`: 0 warnings, 0 errors.
 - Area impact: reduces player logic from ~22.9k um2 (170 FFs, ~49.7% 1x1 utilisation in `art-d24bb56`) to ~9.6k um2 (33 FFs, ~21% of 1x1 core area), leaving ~79% of the tile logic-free.
+
+## 3. Art Candidates, DRC Results, and Visual Comparison
+
+All four new candidates use active-frame sampling (skipping dead black/white intro/outro frames and nudging away from blank flash frames), diagonal-contact fixing across all shapes, and bold physical Metal4 pixel lettering (`BAD APPLE!!`, `MAX`, `GF180`, `12KHZ`, `TTGF26F`).
+
+| Candidate | Layers | Pitch (um) | Frame Res | Frames | Layout & Branding | Metal Density (die) | `check_art_drc.py` | KLayout `gf180mcu.drc` | Previews (`tools/out/`) |
+|---|---|---|---|---|---|---|---|---|---|
+| `baseline` (prev) | M4 | 0.56 | 32x24 | 160 | 16x10 plain grid | ~44% M4 | 0 violations | Passed (13/13 precheck) | `tile_baseline.png`, `contact_sheet_baseline.png`, `badapple_baseline.gif` |
+| `filmstrip` | M4 | 0.56 | 48x36 | 55 | 5x 35mm film strips + sprockets + `BAD APPLE!!` / `MAX` + credit footer | 42.9% M4 | 0 violations | 0 violations (20.6s) | `tile_filmstrip.png`, `contact_sheet_filmstrip.png`, `badapple_from_gds_filmstrip.gif` |
+| `hires64` | M4 | 0.56 | 64x48 | 32 | 8x4 hero gallery + big `BAD APPLE!!` / `MAX` + footer | 36.4% M4 | 0 violations | (same 0.56 rules) | `tile_hires64.png`, `contact_sheet_hires64.png`, `badapple_from_gds_hires64.gif` |
+| `dense40` (**default**) | M4 | 0.40 | 48x36 | 105 | 7x 35mm film strips + sprockets + `BAD APPLE!!` / `MAX` + credit footer | 42.3% M4 | 0 violations | 0 violations (33.0s) | `tile_dense40.png`, `contact_sheet_dense40.png`, `badapple_from_gds_dense40.gif` |
+| `m3m4_split` | M4 + M3 | 0.56 | 32x24 | 234 (144 M4 + 90 M3) | 16x9 M4 + 10x9 M3 over left logic-free bay + `BAD APPLE!!` / `MAX GF180` | 45.2% M4, 27.2% M3 | 0 violations (both) | 0 violations (34.3s) | `tile_m3m4_split.png`, `contact_sheet_m3m4_split.png`, `badapple_from_gds_m3m4_split.gif` |
+
+### Key Technical and Visual Observations
+- **`0.40 um` pixel pitch (`dense40`)**: every single pixel is `0.40 x 0.40 um` (`0.1600 um2 >= M4.3 0.1444 um2`), min width `0.40 >= 0.28 um`, min space `0.40 >= 0.30 um` (wide-metal space), and `400 nm` sits on the `5 nm` grid. Official KLayout `gf180mcu.drc` (`all,-density,-antenna`) reports **0 violations**. This packs 1.96x more pixels onto Metal4 alone with zero Metal3 routing impact.
+- **35mm film-strip framing (`dense40`, `filmstrip`)**: continuous horizontal film strips (`44 px` tall = `17.6 um` at `0.40 um`, `24.64 um` at `0.56 um`) stay strictly below GF180's `MSLOT.1` `30 um` unslotted metal limit while punched `2x2 px` sprocket holes make the layout immediately readable as cinema film under a microscope and in a 3D GDS viewer.
+- **Optical microscope vs 3D GDS viewer trade-off**: `dense40` (`0.40 um` pitch, 105x `48x36` frames) looks best overall in the 3D GDS viewer, full-tile PNG, and animated GIF (10.5s at 10 fps) with huge readable `BAD APPLE!!` / `MAX` banners. `filmstrip` (`0.56 um` pitch, 55x `48x36` frames, committed as `macros/badapple_art_filmstrip.*`) is the drop-in alternative if larger `0.56 um` single-pixel optical-microscope margin is preferred.
+- **Dual-layer `m3m4_split` with `PL_SOFT_OBSTRUCTIONS`**: uses the freed lean-song logic area (~9.6k um2) by placing `PL_SOFT_OBSTRUCTIONS: [[3.36, 3.92, 224.0, 148.0]]` so standard cells pack into the right-hand bay (`x = 224..343.28 um`, ~18.8k um2, ~51% local utilization) and top pin strip (`y = 148..156.8 um`). `macros/badapple_art_m3m4_split.lef` restricts `OBS LAYER Metal3` to `RECT 0.000 0.000 196.560 136.640` (world `x = 16.80..213.36`, `y = 4.54..141.18`), leaving Metal3 completely unobstructed over the song logic and top IO pins.
+
+## 4. Hardening Builds Started
+
+Two detached builds were queued via `~/tools/tt-harden/tt-harden-queued.sh` (queue was busy with `x-l2e-opt-control` when launched):
+1. **`art-dense40`** (default repo config in `~/repos/tt-bad-apple-art`, `macros/badapple_art.*` = `dense40`, Metal4-only, `0.40 um` pitch, 105x `48x36` film-strip frames + `BAD APPLE!!` / `MAX`, lean 33-FF player):
+   - Log: `docs/art-dense40.log`
+   - Build dir: `~/tools/tt-harden/builds/art-dense40`
+2. **`art-m3m4-split`** (staged in `~/tools/tt-harden/variants/art-m3m4-split`, `macros/badapple_art_m3m4_split.*` at `[16.8, 4.54]`, `PL_SOFT_OBSTRUCTIONS: [[3.36, 3.92, 224.0, 148.0]]`, `PL_TARGET_DENSITY_PCT: 65`, 234x `32x24` frames on M4+M3):
+   - Log: `docs/art-m3m4-split.log`
+   - Build dir: `~/tools/tt-harden/builds/art-m3m4-split`
+
+Screening command at step 39 (passing builds have Metal3 <= 90.3%, total overflow <= 669):
+```sh
+grep -A7 'Resource *Demand' ~/tools/tt-harden/builds/art-dense40/runs/wokwi/39-openroad-globalrouting/openroad-globalrouting.log | head -8
+grep -A7 'Resource *Demand' ~/tools/tt-harden/builds/art-m3m4-split/runs/wokwi/39-openroad-globalrouting/openroad-globalrouting.log | head -8
+```
+And post-build precheck:
+```sh
+~/tools/tt-harden/tt-precheck.sh art-dense40
+~/tools/tt-harden/tt-precheck.sh art-m3m4-split
+```
