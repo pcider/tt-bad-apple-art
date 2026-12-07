@@ -15,11 +15,6 @@
   "//": "Users have reported that values up to 80 worked well for them.",
   "PL_TARGET_DENSITY_PCT": 76,
 
-  "//": "The video ROM is thousands of minimum-size gates with heavily shared terms. AREA 0 leaves",
-  "//": "those nets unbuffered and repair_design then adds 600 to 900 buffers and upsizes 500+ gates",
-  "//": "after placement. AREA 3 buffers to MAX_FANOUT_CONSTRAINT during synthesis instead.",
-  "SYNTH_STRATEGY": "AREA 3",
-
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 39.7,
