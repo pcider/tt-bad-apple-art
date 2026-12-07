@@ -9,15 +9,16 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This project plays the full 219-second *Bad Apple!!* chiptune melody alongside synchronized 640x480 @ 60 Hz VGA silhouette video, stored entirely in GF180 standard-cell logic gates on a 1x2 Tiny Tapeout tile with zero external memory.
+This project plays the full 219-second *Bad Apple!!* chiptune melody alongside synchronized 640x480 @ 60 Hz VGA silhouette video (a 10-second, 10 fps real-motion clip of the first chorus), stored entirely in GF180 standard-cell logic gates on a 1x2 Tiny Tapeout tile with zero external memory.
 
 - **Single-clock architecture (25.175 MHz)**: A modulo-2098 counter generates a single-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error) with no derived clocks.
 - **Song engine (`player.v`, `song_rom.v`, `audio_synth.v`)**: Plays exactly the same 12 kHz bitstream as `shadow1229/tt03-bad-apple` (checked tick for tick against the original Verilog) from 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop). It is a lean rewrite: 33 flip-flops instead of 175 and about 9,600 um2 of GF180 cells instead of 22,900 (see "Lean song engine" below). With `ui[2] = 0` (default), it drives the original TT03 1-bit square wave differentially on `uio[7]` and `uio[6]`. With `ui[2] = 1`, `audio_synth` replaces the square wave with a zero-DC 25% duty pulse wave at the same pitch, shaped by a per-note exponential decay envelope (max at note start, decaying ~23.4 times/s with a floor of 1 so it reaches 0 cleanly) and output through a 7-bit first-order sigma-delta DAC running at 25.175 MHz (centered at exact mid-rail 64/128 so note attacks and rests produce no DC offset or thump).
 - **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
-  - Stores **131 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.598 fps`, one new picture every 1.7 s), scaled 20x20 per half-coarse pixel to fill the entire 640x480 VGA frame cleanly.
+  - Stores **100 window-consensus keyframes** at `16x12` coarse resolution, scaled 20x20 per half-coarse pixel to fill the entire 640x480 VGA frame cleanly. The committed ROM is in **clip mode**: real motion at **10 fps** for the first chorus, song time 56 s to 66 s (91.4% time-averaged pixel accuracy against the 80x60 source over that window). The clip loops for the whole song and is phase-locked to it: it starts at clip frame 40 after reset, so clip frame 0 lands exactly on 56 s, and from 56 s to 66 s picture and melody match the original video. Outside that window the same 10 s of motion keeps looping.
+  - **Full-song mode** (the generator's default) spreads the keyframes over the whole 219.07 s instead and holds the last one; `--size 52` gives 106 keyframes (0.48 fps, one new picture every 2.1 s, 83.9% accuracy over the song), which also passes a local build (see "Generator knobs").
   - **Smooth edges (`ui[1] = 0`, default)**: reuses the two registered coarse row buffers (`row_cur`, `row_nb`) and symmetric up/down pixel-repeat counters (`x_sub`, `y_sub`) to evaluate a multiplier-free piecewise-linear signed distance along 45-degree corners, horizontal/vertical edges, and checkerboard junctions, producing a 4-bit grey level (`0..12`). A 2x2 Bayer ordered dither with full frame-parity inversion (`t -> 3 - t` on alternate frames) quantizes this to 2-bit greyscale (`0..3`) on the Tiny VGA PMOD.
   - **Hard edges (`ui[1] = 1`)**: selects the original symmetric 4-neighbor Scale2x/EPX corner rounding in pure black and white (`32x24` effective blocks).
-  - The keyframe counter advances strictly on the 12 kHz song enable (`20,067` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
+  - The keyframe counter advances strictly on the 12 kHz song enable (`1,200` ticks per keyframe in the committed clip ROM, `24,800` in the 106-keyframe full-song ROM), keeping audio and video locked across the full 219 s and pausing/restarting together; the song's loop pulse resets it to the generated start frame, so the clip stays in phase on every loop.
   - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and pixel rendering reads purely from flip-flops.
 
 ## Pinout
@@ -47,7 +48,7 @@ The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LS
 1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
 2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
 3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, `ui[1] = 0`, and `ui[2] = 0` (TT03 square wave) or `ui[2] = 1` (enhanced 25% pulse + decay + sigma-delta DAC), and release `rst_n`.
-4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1); toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
+4. The video and melody start together from `t = 0` and stay locked for the full 219 s; the 10 s chorus clip loops and matches the music from 56 s to 66 s (with a full-song ROM, the picture follows the whole song instead). Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1); toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
 
 ## External hardware
 
@@ -58,13 +59,26 @@ The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LS
 
 `src/video_rom.v` and `tools/video_params.json` are generated from the 80x60 1-bit source frames by `tools/gen_video_rom.py`:
 
-- `--size <10..100>`: Single scaling knob: the percentage of the full 204-keyframe ROM to keep. The committed design uses `--size 64` (131 keyframes, 85.7% time-averaged accuracy), paid for by the lean song engine. Hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14): size 64 passes with 0 routing/DRC/LVS/antenna errors and all 13 precheck checks (52.9% Tiny Tapeout utilisation, 78.1% of the core in cells); sizes 68, 72, 80 and 100 fail detailed placement (DPL-0036) during design repair or clock-tree synthesis, on a few cells near the top edge where the pins pull the logic (size 80 also fails with the default 60% placement density). The resizer adds 600 to 900 buffers to the ROM's high-fanout nets, so post-repair area, not synthesis area, is the limit. With the original TT03 player, 52 was the largest size that passed.
+- `--clip-start <S> --clip-seconds <L> --fps <F>`: Clip mode. Stores `L * F` keyframes of real motion from song time `S` to `S + L` and loops them for the whole song, phase-locked so the clip lines up with the music at `S`. The committed ROM is `--clip-start 56 --clip-seconds 10 --fps 10` (100 keyframes, the first chorus).
+- `--size <10..100>`: Full-song mode (no `--clip-seconds`): the percentage of the full 204-keyframe ROM to keep. `--size 52` (106 keyframes) passes a local build of this design: 0 routing/DRC/LVS/antenna errors, all 13 precheck checks, 56.4% Tiny Tapeout utilisation, 79.7% of the core in cells, +6.1 ns typical setup slack. To go back to it, run the generator with `--size 52` and no clip options.
 - `--strategy <5|3b>`: Encoding strategy (`5` = half-res Boolean ROM + Scale2x, default; `3b` = polarity-aware 8-band contour with K=4 temporal interpolation).
 - `--res <WxH>`: Effective resolution (`32x24` default, `40x30`, `48x36`, `64x48`).
 - `--keyframes <N>` or `--fps <F>`: Override keyframe count directly.
 - `--select <consensus|midpoint>`: Window majority-vote consensus (default) or midpoint snapshot per keyframe.
 
-Timing at 25.175 MHz (size 64): +11.0 ns setup slack at the typical corner (25 C, 3.3 V) and no violations; the slow corner (125 C, 3.0 V) misses by 15.9 ns (19.3 ns with maximum wire RC). Every path that misses at the slow corner has several clocks to settle by construction: the video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA without multicycle constraints counts them anyway. If CI placement or routing ever fails, step `--size` down (`52`, 106 keyframes, passed with the original, larger song engine).
+Clip sweep, all starting at 56 s and hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14); area is Yosys GF180 synthesis area of the whole design, utilisation is the share of the core in cells after placement and repair:
+
+| Clip | Keyframes | Synthesis area | Utilisation | Result |
+|---|---|---|---|---|
+| 15 s at 6 fps | 90 | 47,359 um2 | 71.2% | Fails: global routing 89.0% full; stopped at 3,414 violations after 4 passes |
+| 15 s at 8 fps | 120 | 51,383 um2 | 78.7% | Fails: global routing 86.8% full; detailed routing stuck at 188 violations after 45 passes, stopped |
+| 15 s at 10 fps | 150 | 53,576 um2 | 84.1% | Fails: global routing 94.1% full; stopped at 9,060 violations after 4 slow passes |
+| 10 s at 15 fps | 150 | 55,238 um2 | 82.9% | Fails: detailed placement (DPL-0036) during clock-tree synthesis |
+| **10 s at 10 fps** | **100** | **48,068 um2** | **73.7%** | **Passes**: global routing 68.7% full, 0 violations after 8 passes, precheck 13/13, 53.2% Tiny Tapeout utilisation |
+
+15 s at 12 fps (180 keyframes, 56,943 um2) and 20 s clips (160 to 240 keyframes, 57,980 to 64,714 um2) were not built once the 15 s clips failed. The 15 s window looks like the problem rather than the frame rate: 6 fps has the fewest cells of all and still congests routing more than 8 fps, while the first 10 s at 10 fps routes easily. The 106-keyframe full-song ROM synthesises to 51,117 um2, about the same as the 15 s, 8 fps clip, yet routes far more easily (global routing 80.9% full, 0 violations after 17 passes), so for clips routing congestion, not cell area, is the limit.
+
+Timing at 25.175 MHz (committed 10 s, 10 fps clip): +6.8 ns setup slack at the typical corner (25 C, 3.3 V) and no violations; the slow corner (125 C, 3.0 V) misses by 24.7 ns (29.7 ns with maximum wire RC). Every path that misses at the slow corner has several clocks to settle by construction: the video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA without multicycle constraints counts them anyway. If CI placement or routing ever fails, step `--fps` down (10 s at 8 fps is 80 keyframes and 46,903 um2) or go back to the 106-keyframe full-song ROM.
 
 ## Lean song engine
 
