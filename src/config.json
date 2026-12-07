@@ -13,7 +13,12 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 76,
+  "PL_TARGET_DENSITY_PCT": 68,
+
+  "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
+  "CTS_APPLY_NDR": "none",
+  "MAX_TRANSITION_CONSTRAINT": 4,
+  "MAX_FANOUT_CONSTRAINT": 16,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
