@@ -66,7 +66,7 @@ The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LS
 | L2b | 512 (2.34 fps) | pow2, 6x4, 4-frame WHT | 53.44k um2 | Default flow fails CTS placement; `more-l2b-safe` routes with all timing corners, a 4 ns transition limit, fanout 16, density 68%, no CTS NDR and delay cells excluded. |
 | L2e (submission baseline) | 256 (1.17 fps) | pow2, 6x4, 2-frame WHT | 50.3k um2 | 0 routing/DRC/LVS/antenna errors, precheck 13/13, 55.0% Tiny Tapeout utilisation (69.3% of the core in cells), Metal3 68.3% at global routing |
 
-`more-l2b-safe`: 69.36% Metal3 demand and zero global-route overflow, 60.02% Tiny Tapeout utilisation (69.35% of the core in standard cells). Route DRC, Magic DRC, LVS and antenna checks found zero errors. At 25.175 MHz, extracted setup slack is +14.12 ns at nominal typical (25 C, 3.3 V), -10.89 ns at nominal slow (125 C, 3.0 V), and -13.57 ns at worst-RC slow. The build has 35 nominal typical slew violations, so it does not yet meet the zero-slew target. The L2e baseline had +12.18 ns typical and -17.30 ns worst-RC slow setup slack.
+`more-l2b-safe`: 69.36% Metal3 demand and zero global-route overflow, 60.02% Tiny Tapeout utilisation (69.35% of the core in standard cells). Route DRC, Magic DRC, LVS and antenna checks found zero errors; Tiny Tapeout precheck passed 13/13. At 25.175 MHz, extracted setup slack is +14.12 ns at nominal typical (25 C, 3.3 V), -10.89 ns at nominal slow (125 C, 3.0 V), and -13.57 ns at worst-RC slow. The build has 35 nominal typical slew violations, so it does not yet meet the zero-slew target. The L2e baseline had +12.18 ns typical and -17.30 ns worst-RC slow setup slack.
 
 ## Lean song engine
 
