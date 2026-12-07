@@ -58,26 +58,37 @@ Sources checked locally and online:
 
 ## 3. Art Candidates, DRC Results, and Visual Comparison
 
-All four new candidates use active-frame sampling (skipping dead black/white intro/outro frames and nudging away from blank flash frames), diagonal-contact fixing across all shapes, and bold physical Metal4 pixel lettering (`BAD APPLE!!`, `MAX`, `GF180`, `12KHZ`, `TTGF26F`).
+The candidates use active-frame sampling (skipping dead black/white intro/outro frames and nudging away from blank flash frames), diagonal-contact fixing across all shapes, and bold physical Metal4 pixel lettering (`BAD APPLE!!`, `MAX`, `GF180`, `12KHZ`, `TTGF26F`).
 
 | Candidate | Layers | Pitch (um) | Frame Res | Frames | Layout & Branding | Metal Density (die) | `check_art_drc.py` | KLayout `gf180mcu.drc` | Previews (`tools/out/`) |
 |---|---|---|---|---|---|---|---|---|---|
 | `baseline` (prev) | M4 | 0.56 | 32x24 | 160 | 16x10 plain grid | ~44% M4 | 0 violations | Passed (13/13 precheck) | `tile_baseline.png`, `contact_sheet_baseline.png`, `badapple_baseline.gif` |
 | `filmstrip` | M4 | 0.56 | 48x36 | 55 | 5x 35mm film strips + sprockets + `BAD APPLE!!` / `MAX` + credit footer | 42.9% M4 | 0 violations | 0 violations (20.6s) | `tile_filmstrip.png`, `contact_sheet_filmstrip.png`, `badapple_from_gds_filmstrip.gif` |
 | `hires64` | M4 | 0.56 | 64x48 | 32 | 8x4 hero gallery + big `BAD APPLE!!` / `MAX` + footer | 36.4% M4 | 0 violations | (same 0.56 rules) | `tile_hires64.png`, `contact_sheet_hires64.png`, `badapple_from_gds_hires64.gif` |
-| `dense40` (**default**) | M4 | 0.40 | 48x36 | 105 | 7x 35mm film strips + sprockets + `BAD APPLE!!` / `MAX` + credit footer | 42.3% M4 | 0 violations | 0 violations (33.0s) | `tile_dense40.png`, `contact_sheet_dense40.png`, `badapple_from_gds_dense40.gif` |
+| `dense40` (48x36, prev) | M4 | 0.40 | 48x36 | 105 | 7x 35mm film strips + sprockets + `BAD APPLE!!` / `MAX` + credit footer | 42.3% M4 | 0 violations | 0 violations (33.0s) | `tile_dense40.png`, `contact_sheet_dense40.png`, `badapple_from_gds_dense40.gif` |
+| `dense40` (**default**) | M4 | 0.40 | 32x24 | 207 | 9x 35mm film strips + sprockets + `BAD APPLE!!` / `MAX` + credit footer | 42.5% M4 | 0 violations | not rerun (same 0.40 um rules) | `tile_dense40_32x24.png`, `contact_sheet_dense40_32x24.png`, `badapple_from_gds_dense40_32x24.gif` |
 | `m3m4_split` | M4 + M3 | 0.56 | 32x24 | 234 (144 M4 + 90 M3) | 16x9 M4 + 10x9 M3 over left logic-free bay + `BAD APPLE!!` / `MAX GF180` | 45.2% M4, 27.2% M3 | 0 violations (both) | 0 violations (34.3s) | `tile_m3m4_split.png`, `contact_sheet_m3m4_split.png`, `badapple_from_gds_m3m4_split.gif` |
 
 ### Key Technical and Visual Observations
-- **`0.40 um` pixel pitch (`dense40`)**: every single pixel is `0.40 x 0.40 um` (`0.1600 um2 >= M4.3 0.1444 um2`), min width `0.40 >= 0.28 um`, min space `0.40 >= 0.30 um` (wide-metal space), and `400 nm` sits on the `5 nm` grid. Official KLayout `gf180mcu.drc` (`all,-density,-antenna`) reports **0 violations**. This packs 1.96x more pixels onto Metal4 alone with zero Metal3 routing impact.
-- **35mm film-strip framing (`dense40`, `filmstrip`)**: continuous horizontal film strips (`44 px` tall = `17.6 um` at `0.40 um`, `24.64 um` at `0.56 um`) stay strictly below GF180's `MSLOT.1` `30 um` unslotted metal limit while punched `2x2 px` sprocket holes make the layout immediately readable as cinema film under a microscope and in a 3D GDS viewer.
-- **Optical microscope vs 3D GDS viewer trade-off**: `dense40` (`0.40 um` pitch, 105x `48x36` frames) looks best overall in the 3D GDS viewer, full-tile PNG, and animated GIF (10.5s at 10 fps) with huge readable `BAD APPLE!!` / `MAX` banners. `filmstrip` (`0.56 um` pitch, 55x `48x36` frames, committed as `macros/badapple_art_filmstrip.*`) is the drop-in alternative if larger `0.56 um` single-pixel optical-microscope margin is preferred.
+- **`0.40 um` pixel pitch (`dense40`)**: every single pixel is `0.40 x 0.40 um` (`0.1600 um2 >= M4.3 0.1444 um2`), min width `0.40 >= 0.28 um`, min space `0.40 >= 0.30 um` (wide-metal space), and `400 nm` sits on the `5 nm` grid. `check_art_drc.py` reports **0 violations** on the current `32x24` macro, and the identical `0.40 um` rule set passed official KLayout `gf180mcu.drc` (`all,-density,-antenna`) for the previous `48x36` build. This packs 1.96x more pixels onto Metal4 alone with zero Metal3 routing impact.
+- **35mm film-strip framing (`dense40`, `filmstrip`)**: continuous horizontal film strips (`32 px` tall = `12.8 um` at `0.40 um` for the current `32x24` frames, `44 px` tall = `24.64 um` at `0.56 um` for the `48x36` filmstrip preset) stay strictly below GF180's `MSLOT.1` `30 um` unslotted metal limit while punched `2x2 px` sprocket holes make the layout immediately readable as cinema film under a microscope and in a 3D GDS viewer.
+- **Optical microscope vs 3D GDS viewer trade-off**: `dense40` (`0.40 um` pitch, 207x `32x24` frames in `23x9` strips, `313.6 x 144.0 um` art) looks best overall in the 3D GDS viewer, full-tile PNG, and animated GIF (20.7s at 10 fps) with huge readable `BAD APPLE!!` / `MAX` banners. `filmstrip` (`0.56 um` pitch, 55x `48x36` frames, committed as `macros/badapple_art_filmstrip.*`) is the drop-in alternative if larger `0.56 um` single-pixel optical-microscope margin is preferred.
 - **Dual-layer `m3m4_split` with `PL_SOFT_OBSTRUCTIONS`**: uses the freed lean-song logic area (~9.6k um2) by placing `PL_SOFT_OBSTRUCTIONS: [[3.36, 3.92, 224.0, 148.0]]` so standard cells pack into the right-hand bay (`x = 224..343.28 um`, ~18.8k um2, ~51% local utilization) and top pin strip (`y = 148..156.8 um`). `macros/badapple_art_m3m4_split.lef` restricts `OBS LAYER Metal3` to `RECT 0.000 0.000 196.560 136.640` (world `x = 16.80..213.36`, `y = 4.54..141.18`), leaving Metal3 completely unobstructed over the song logic and top IO pins.
+
+### Regeneration
+
+The current default macro is generated from the video with:
+
+```sh
+python3 tools/gen_art.py --preset dense40 --write-sidecar-json
+```
+
+To place a prepared frame list instead of video sampling, pass `--frames-from <npz>` with a bool array of shape `(N, 24, 32)`; the list is resampled evenly to the preset's 207 film-strip slots. The command still writes `macros/badapple_art.gds`, `macros/badapple_art.lef`, `macros/badapple_art.json`, and `src/badapple_art.v`.
 
 ## 4. Hardening Builds Started
 
 Two detached builds were queued via `~/tools/tt-harden/tt-harden-queued.sh` (queue was busy with `x-l2e-opt-control` when launched):
-1. **`art-dense40`** (default repo config in `~/repos/tt-bad-apple-art`, `macros/badapple_art.*` = `dense40`, Metal4-only, `0.40 um` pitch, 105x `48x36` film-strip frames + `BAD APPLE!!` / `MAX`, lean 33-FF player):
+1. **`art-dense40`** (historical build made from the previous `48x36` dense40 macro: `macros/badapple_art.*` = `dense40`, Metal4-only, `0.40 um` pitch, 105x `48x36` film-strip frames + `BAD APPLE!!` / `MAX`, lean 33-FF player; the repo default is now 207x `32x24`):
    - Log: `docs/art-dense40.log`
    - Build dir: `~/tools/tt-harden/builds/art-dense40`
 2. **`art-m3m4-split`** (staged in `~/tools/tt-harden/variants/art-m3m4-split`, `macros/badapple_art_m3m4_split.*` at `[16.8, 4.54]`, `PL_SOFT_OBSTRUCTIONS: [[3.36, 3.92, 224.0, 148.0]]`, `PL_TARGET_DENSITY_PCT: 65`, 234x `32x24` frames on M4+M3):
@@ -99,7 +110,9 @@ And post-build precheck:
 
 | Build | Art | Frames | Result | Cells in core | Setup slack typical / worst |
 |---|---|---:|---|---:|---|
-| art-dense40 (repo default `src/config.json`) | Metal4, 0.40 um pitch, 48x36 film strips + BAD APPLE!! / MAX | 105 | 0 routing/DRC/LVS/antenna errors, precheck 13/13 | 30.5% | +74.8 / +48.8 ns |
+| art-dense40 (48x36, previous default) | Metal4, 0.40 um pitch, 48x36 film strips + BAD APPLE!! / MAX | 105 | 0 routing/DRC/LVS/antenna errors, precheck 13/13 | 30.5% | +74.8 / +48.8 ns |
 | art-m3m4-split (`configs/config_m3m4_split.json`) | Metal4 + Metal3, 0.56 um pitch, 32x24 + BAD APPLE!! / MAX GF180 | 234 | 0 routing/DRC/LVS/antenna errors, precheck 13/13 | 30.5% | +72.9 / +44.6 ns |
+
+Note: the `art-dense40` row above is the earlier `48x36`, 105-frame build. The repo default `macros/badapple_art.*` is now the `32x24`, 207-frame layout (`313.6 x 144.0 um` at `16.52/7.86 um` as recorded in `src/config.json`), which has not been re-hardened.
 
 To build the two-layer variant, copy `configs/config_m3m4_split.json` over `src/config.json` (it differs only in `MACROS` (the `badapple_art_m3m4_split` macro at `[16.8, 4.54]`), `PL_SOFT_OBSTRUCTIONS: [[3.36, 3.92, 224.0, 148.0]]` and `PL_TARGET_DENSITY_PCT: 65`).

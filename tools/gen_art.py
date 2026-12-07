@@ -2,12 +2,14 @@
 # Generate Bad Apple!! silicon art macro (GDS, LEF, Verilog blackbox) for Tiny Tapeout GF180 (gf180mcuD).
 
 import argparse
+import ast
 import json
 import math
 import os
 import struct
 import subprocess
 import sys
+import zipfile
 
 TILE_SIZES_UM = {
     '1x1': (346.64, 160.72),
@@ -312,6 +314,85 @@ def extract_frames(video_path, frame_w, frame_h, n_frames, threshold, smart_acti
         frames.append(grid)
 
     return frames, total_frames, indices
+
+
+def load_npz_frames(path, frame_w, frame_h):
+    """Read one bool/integer 0/1 array of shape (N, frame_h, frame_w) from an .npz file.
+
+    Implemented with the standard library only: an .npz is a zip archive holding one or
+    more .npy files, and the .npy header is a small Python dict literal.
+    """
+    if not os.path.exists(path):
+        raise FileNotFoundError(f'frames npz not found: {path}')
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = [n for n in zf.namelist() if n.endswith('.npy')]
+            if not names:
+                raise ValueError(f'{path}: npz contains no .npy array')
+            if len(names) > 1:
+                preferred = [n for n in names if os.path.basename(n) in ('frames.npy', 'arr_0.npy')]
+                if len(preferred) != 1:
+                    raise ValueError(
+                        f'{path}: npz contains multiple arrays ({", ".join(sorted(names))}); '
+                        'store the frame list in a single array named frames'
+                    )
+                name = preferred[0]
+            else:
+                name = names[0]
+            raw = zf.read(name)
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f'{path}: not an npz (zip) file') from exc
+
+    if raw[:6] != b'\x93NUMPY':
+        raise ValueError(f'{path}: member {name} is not a .npy array')
+    major = raw[6]
+    if major == 1:
+        header_len = struct.unpack('<H', raw[8:10])[0]
+        data_offset = 10
+    elif major in (2, 3):
+        header_len = struct.unpack('<I', raw[8:12])[0]
+        data_offset = 12
+    else:
+        raise ValueError(f'{path}: unsupported .npy version {major}')
+    header = ast.literal_eval(raw[data_offset:data_offset + header_len].decode('latin1'))
+    if header.get('fortran_order'):
+        raise ValueError(f'{path}: Fortran-order arrays are not supported')
+    dtype = header.get('descr', '')
+    shape = tuple(header.get('shape', ()))
+    if len(dtype) < 3 or dtype[1] not in 'bui' or dtype[2] != '1':
+        raise ValueError(f'{path}: expected a bool/uint8/int8 array, got dtype {dtype}')
+    if len(shape) != 3 or shape[1:] != (frame_h, frame_w):
+        raise ValueError(
+            f'{path}: expected frames of shape (N, {frame_h}, {frame_w}), got {shape}'
+        )
+    if shape[0] < 1:
+        raise ValueError(f'{path}: frame list is empty')
+    data = raw[data_offset + header_len:]
+    frame_bytes = frame_w * frame_h
+    expected = shape[0] * frame_bytes
+    if len(data) != expected:
+        raise ValueError(f'{path}: expected {expected} data bytes, got {len(data)}')
+
+    frames = []
+    for i in range(shape[0]):
+        base = i * frame_bytes
+        frame = []
+        for y in range(frame_h):
+            row_base = base + y * frame_w
+            frame.append([1 if v else 0 for v in data[row_base:row_base + frame_w]])
+        frames.append(frame)
+    return frames
+
+
+def resample_indices(n_src, n_dst):
+    if n_dst == 1:
+        return [n_src // 2]
+    return [int(round(i * (n_src - 1) / (n_dst - 1))) for i in range(n_dst)]
+
+
+def resample_frames(frames, n_frames):
+    """Return exactly n_frames, preserving order and spreading the source evenly."""
+    return [frames[i] for i in resample_indices(len(frames), n_frames)]
 
 
 def fix_diagonals_in_place(buf):
@@ -683,9 +764,11 @@ def write_source_frames(meta_dir, meta_prefix, meta, inner_frames, sidecar_json=
         f.write(buf)
 
 
-def build_preset(preset, tile, video_path, threshold):
+def build_preset(preset, tile, video_path, threshold, frames_override=None):
     if tile != '1x1':
         raise ValueError(f'Preset {preset} is tuned for 1x1 tiles')
+    if frames_override is not None and preset not in ('dense40', 'm3m4_split'):
+        raise ValueError('--frames-from is only supported for the 32x24 presets (dense40, m3m4_split)')
 
     if preset == 'filmstrip':
         pitch_nm = 560
@@ -830,12 +913,17 @@ def build_preset(preset, tile, video_path, threshold):
 
     if preset == 'dense40':
         pitch_nm = 400
-        frame_w, frame_h = 48, 36
-        cols, rows = 15, 7
+        frame_w, frame_h = 32, 24
+        cols, rows = 23, 9
         total_frames = cols * rows
-        raw_frames, total_video_frames, frame_indices = extract_frames(
-            video_path, frame_w, frame_h, total_frames, threshold, smart_active=True
-        )
+        if frames_override is None:
+            raw_frames, total_video_frames, frame_indices = extract_frames(
+                video_path, frame_w, frame_h, total_frames, threshold, smart_active=True
+            )
+        else:
+            raw_frames = resample_frames(frames_override, total_frames)
+            total_video_frames = len(frames_override)
+            frame_indices = resample_indices(len(frames_override), total_frames)
         framed_bitmaps = []
         inner_frames = []
         drc_added = 0
@@ -909,9 +997,14 @@ def build_preset(preset, tile, video_path, threshold):
         m3_count = m3_cols * m3_rows
         total_frames = m4_count + m3_count
 
-        raw_frames, total_video_frames, frame_indices = extract_frames(
-            video_path, frame_w, frame_h, total_frames, threshold, smart_active=True
-        )
+        if frames_override is None:
+            raw_frames, total_video_frames, frame_indices = extract_frames(
+                video_path, frame_w, frame_h, total_frames, threshold, smart_active=True
+            )
+        else:
+            raw_frames = resample_frames(frames_override, total_frames)
+            total_video_frames = len(frames_override)
+            frame_indices = resample_indices(len(frames_override), total_frames)
         # Distribute chronological frames across M4 (144) and M3 (90) proportionally
         m4_order = []
         m3_order = []
@@ -1033,6 +1126,11 @@ def main():
     parser.add_argument('--layer', default=None)
     parser.add_argument('--threshold', type=int, default=128)
     parser.add_argument('--video', default=os.path.join(repo_root, 'tools', 'media', 'bad_apple.mp4'))
+    parser.add_argument(
+        '--frames-from', default=None, metavar='NPZ',
+        help='use frames from an .npz bool array of shape (N, 24, 32) instead of the video '
+             '(dense40 and m3m4_split; N is resampled evenly to the grid frame count)'
+    )
     parser.add_argument('--gds', default=os.path.join(repo_root, 'macros', f'{CELL_NAME}.gds'))
     parser.add_argument('--lef', default=os.path.join(repo_root, 'macros', f'{CELL_NAME}.lef'))
     parser.add_argument('--verilog', default=os.path.join(repo_root, 'src', f'{CELL_NAME}.v'))
@@ -1045,11 +1143,21 @@ def main():
     duration_s = probe_duration_s(args.video) if os.path.exists(args.video) else VIDEO_DURATION_FALLBACK_S
     sidecar_json = os.path.splitext(args.gds)[0] + '.json' if args.write_sidecar_json else None
 
+    frames_override = None
+    if args.frames_from:
+        if args.preset == 'grid':
+            parser.error('--frames-from requires --preset dense40 or m3m4_split')
+        try:
+            frames_override = load_npz_frames(args.frames_from, 32, 24)
+        except (OSError, ValueError) as exc:
+            print(f'error: {exc}', file=sys.stderr)
+            sys.exit(1)
+
     if args.preset != 'grid':
-        if not os.path.exists(args.video):
+        if frames_override is None and not os.path.exists(args.video):
             print(f'Video not found: {args.video} (run tools/fetch.sh first)', file=sys.stderr)
             sys.exit(1)
-        res = build_preset(args.preset, args.tile, args.video, args.threshold)
+        res = build_preset(args.preset, args.tile, args.video, args.threshold, frames_override=frames_override)
         gds_bytes = write_gds(args.gds, CELL_NAME, res['art_w_nm'], res['art_h_nm'], res['layer_rects'])
         write_lef(args.lef, CELL_NAME, res['art_w_nm'], res['art_h_nm'], res['layer_obs'])
         if args.verilog:
@@ -1091,6 +1199,8 @@ def main():
             'gds_bytes': gds_bytes,
             'frame_indices': res['frame_indices'],
         }
+        if args.frames_from:
+            meta['frames_from'] = args.frames_from
         if 'pl_soft_obstructions' in res:
             meta['pl_soft_obstructions'] = res['pl_soft_obstructions']
 

@@ -27,9 +27,9 @@ Piezo speaker (or a small speaker with a series capacitor) connected across `uo[
 
 ## Art
 
-On top of the lean song player logic, the cover macro `badapple_art` draws 105 frames from the *Bad Apple!!* shadow-art video framed as seven 35mm cinema film strips with sprocket holes, plus bold `BAD APPLE!!`, `MAX`, and credit banners on `Metal4` (GDS layer `46/0`, `0.40 um` pixel pitch, `48x36` pixels per frame, `15x7` frames). `Metal5` (`81/0`) is reserved by Tiny Tapeout for the chip-level power grid and forbidden in `gf180mcuD` user projects, so the default macro uses `Metal4` only as a `CLASS COVER` LEF macro obstructing `Metal4`, with vertical `Metal4` power stripes shifted to the left and right tile margins. Standard cells and `Metal1` through `Metal3` signal routing underneath remain unobstructed.
+On top of the lean song player logic, the cover macro `badapple_art` draws 207 frames from the *Bad Apple!!* shadow-art video framed as nine 35mm cinema film strips with sprocket holes, plus bold `BAD APPLE!!`, `MAX`, and credit banners on `Metal4` (GDS layer `46/0`, `0.40 um` pixel pitch, `32x24` pixels per frame, `23x9` frames). `Metal5` (`81/0`) is reserved by Tiny Tapeout for the chip-level power grid and forbidden in `gf180mcuD` user projects, so the default macro uses `Metal4` only as a `CLASS COVER` LEF macro obstructing `Metal4`, with vertical `Metal4` power stripes shifted to the left and right tile margins. Standard cells and `Metal1` through `Metal3` signal routing underneath remain unobstructed.
 
-Both `tools/check_art_drc.py` and the official KLayout GF180MCU DRC deck (`gf180mcu.drc`, `all,-density,-antenna`) report 0 violations on the `0.40 um` pitch macro (`0.40 um >= 0.28 um` min width, `0.40 um >= 0.30 um` wide-metal space, `0.1600 um2 >= 0.1444 um2` min area, and `17.6 um` film-strip height well under the `30 um` `MSLOT.1` unslotted metal limit). Metal4 art coverage is `42.3%` of the die, above GF180's `30%` minimum Metal4 density rule.
+`tools/check_art_drc.py` reports 0 violations on the `0.40 um` pitch macro (`0.40 um >= 0.28 um` min width, `0.40 um >= 0.30 um` wide-metal space, `0.1600 um2 >= 0.1444 um2` min area, and `12.8 um` film-strip height well under the `30 um` `MSLOT.1` unslotted metal limit); the identical `0.40 um` rules passed the official KLayout GF180MCU DRC deck (`gf180mcu.drc`, `all,-density,-antenna`) on the previous `48x36` layout. Metal4 art coverage is `42.5%` of the die, above GF180's `30%` minimum Metal4 density rule.
 
 Two alternate macros are also committed under `macros/`:
 - **`macros/badapple_art_filmstrip.{gds,lef,json}`** (`Metal4` only, `0.56 um` pixel pitch, 55 `48x36` frames in 5 film strips + `BAD APPLE!!` / `MAX` banners, 0 KLayout DRC violations): larger `0.56 um` pixels for easier optical-microscope readability.
@@ -41,7 +41,7 @@ See `docs/ART-NOTES.md` for full GF180 constraint notes, candidate comparison, a
 
 - Open the hardened tile GDS (or `macros/badapple_art.gds`) in KLayout or the Tiny Tapeout 3D GDS viewer and inspect layer `Metal4` (`46/0`), plus `Metal3` (`42/0`) for `macros/badapple_art_m3m4_split.gds`.
 - To render the art without a layout viewer, run `python3 tools/play_gds.py` (stdlib only, ffmpeg for the GIF). It rebuilds every frame from `macros/badapple_art.gds` using `macros/badapple_art.json` and writes `tools/out/tile.png` (full `1x1` tile view with margins and PDN stripes), `tools/out/contact_sheet.png`, and `tools/out/badapple_from_gds.gif`. Pass `--gds macros/badapple_art_filmstrip.gds` or `--gds macros/badapple_art_m3m4_split.gds` for the alternate macros.
-- To regenerate presets, run `python3 tools/gen_art.py --preset dense40 --write-sidecar-json` (also supports `filmstrip`, `hires64`, `m3m4_split`, and `grid`).
+- To regenerate presets, run `python3 tools/gen_art.py --preset dense40 --write-sidecar-json` (also supports `filmstrip`, `hires64`, `m3m4_split`, and `grid`). Add `--frames-from frames.npz` to place a prepared bool array of shape `(N, 24, 32)` instead of sampling the video; `N` is resampled evenly to the 207 film-strip slots.
 
 ### Credits
 
