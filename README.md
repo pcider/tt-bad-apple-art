@@ -11,7 +11,7 @@ A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple
 
 - **Song:** shadow1229's TT03 Bad Apple player, rewritten lean: the same 12 kHz bitstream, checked tick for tick against the original Verilog, from 33 flip-flops instead of 175 (about 9,600 um2 of cells instead of 22,900). The melody is 153 phrase ids pointing at 22 phrases of up to 8 notes, played as a 1-bit square wave on `uio[7]` (inverted copy on `uio[6]`). `src/song_rom.v` is generated from the TT03 tables by `tools/gen_song_rom.py`.
 - **Video:** 56 one-bit 16x12 frames reused over 237 timed display segments (a 6-bit frame id and an 8-bit duration in 1/30 s moments per segment), shown as plain 16x12 blocks of 40x40 pixels with no Scale2x. The schedule holds every one of the 6,572 moments at or above 75% pixel match against the 80x60 source (mean 83.39%, 10th percentile 76.71%, worst 75.00%). Frame and schedule are Boolean functions synthesised straight into gates, drawn while racing the VGA beam at 640x480, 60 Hz, on a Tiny VGA PMOD (`uo[7:0]`).
-- **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the video segment clock uses the same enable with exact cumulative moment boundaries (`floor(k * 1258750 / 3147)` ticks for moment k), so picture and music stay locked. `ui[0]` pauses both.
+- **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the video segment clock uses the same enable with exact cumulative moment boundaries (`floor(k * 1258750 / 3147)` ticks for moment k), each fired 300 ticks early so that the once-per-frame picture latch puts it on screen within the moment before, so picture and music stay locked. `ui[0]` pauses both.
 
 ## How to test
 

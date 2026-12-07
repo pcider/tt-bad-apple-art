@@ -12,7 +12,13 @@
  *   exactly instead of drifting one moment behind over 219 s.
  * - The segment index and the frame id it points at are latched into the
  *   picture path once per VGA frame during vertical blanking, so a segment
- *   change never tears the visible frame.
+ *   change never tears the visible frame.  That latch shows a change 0.1 to
+ *   16.8 ms after it happens, so every segment boundary fires LEAD_TICKS
+ *   (300 ticks, 25.0 ms) before its moment boundary: moment_tick starts at
+ *   LEAD_TICKS after reset and song wrap.  The new picture then reaches the
+ *   screen 8.2 to 24.9 ms before the boundary moment, inside the moment
+ *   before it, so the picture on screen at t = k/30 s is the scheduled one
+ *   for every moment k.
  * - video_rom stores 56 frames as twelve 16-bit rows and is read one row per
  *   scanline into a registered row buffer.  The output is plain 16x12 blocks
  *   of 40x40 pixels: no Scale2x and no second row buffer.
@@ -81,6 +87,9 @@ module video_core (
   reg [7:0]  unit_tick;
   reg [11:0] phase;
 
+  // Segment boundaries fire this many song ticks early (see header)
+  localparam [8:0] LEAD_TICKS = 9'd300;
+
   wire moment_short = (phase < 12'd50);
   wire [8:0] moment_last = moment_short ? 9'd398 : 9'd399;
 
@@ -121,10 +130,10 @@ module video_core (
       sched_load <= 1'b1;
       cur_frame  <= 6'd0;
       cur_dur_m1 <= 8'd0;
-      moment_tick <= 9'd0;
+      moment_tick <= LEAD_TICKS;
       unit_tick   <= 8'd0;
       phase       <= 12'd0;
-      rom_kf      <= 6'd0;
+      rom_kf      <= sched_frame;  // seg is 0 in reset: VGA frame 0 shows segment 0
       rom_y       <= 4'd0;
       row_cur     <= 16'd0;
       x_sub       <= 6'd0;
@@ -148,7 +157,7 @@ module video_core (
       if (song_wrap) begin
         seg         <= 8'd0;
         sched_load  <= 1'b1;
-        moment_tick <= 9'd0;
+        moment_tick <= LEAD_TICKS;
         unit_tick   <= 8'd0;
         phase       <= 12'd0;
       end else if (song_en) begin

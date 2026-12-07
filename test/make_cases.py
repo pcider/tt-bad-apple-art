@@ -5,10 +5,10 @@ Writes test/out/cases.txt with lines "ticks expected_seg expected_frame".
 The cases cover the start, the first short moment, the shortest (one moment)
 segments at their start, one tick in, and the first tick after they end, a
 mid-song point, a long hold, the last segment, and the song end where the
-schedule has run out.
+schedule has run out.  Ticks are RTL song ticks: segment boundaries fire
+lead_ticks before their moment boundary (see tools/gen_seg_rom.py).
 """
 
-import bisect
 import json
 import os
 import sys
@@ -29,17 +29,14 @@ def main():
     den = params['moment_den']
     moments = params['moments']
 
+    lead = params['lead_ticks']
+
     def tick_of_moment(k):
-        return (int(k) * num) // den
+        # Song tick at which the RTL enters moment k (boundaries fire `lead` ticks early).
+        return max(0, (int(k) * num) // den - lead)
 
     def seg_for_tick(t):
-        m = ((int(t) + 1) * den - 1) // num
-        j = bisect.bisect_right(starts, m) - 1
-        if j < 0:
-            j = 0
-        if j >= len(starts):
-            j = len(starts) - 1
-        return j
+        return gen_seg_rom.segment_for_tick(params, t)
 
     seg_start = [tick_of_moment(s) for s in starts]
     seg_end = [tick_of_moment(s + d) - 1 for s, d in zip(starts, durs)]

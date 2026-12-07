@@ -33,8 +33,11 @@ def check_frames(frame_specs):
         if len(raw) != expected_len:
             raise ValueError('unexpected rgb24 size for %s: %d' % (path, len(raw)))
 
-        song_ticks = int(sec * F_CLK // SONG_DIV)
-        seg = gen_seg_rom.segment_for_tick(params, song_ticks)
+        # sim_main dumps the first captured VGA frame n that completes (vsync
+        # rise at line 492 of frame n) at least one frame after the target.
+        target = int(sec * F_CLK + 0.5)
+        n = -(-(target + 420000 - 393600) // 420000)
+        seg = gen_seg_rom.segment_on_screen(params, n * 420000)
         frame_id = params['frame_ids'][seg]
         ref_rows = gen_seg_rom.render_vga_frame_from_params(params, seg)
 

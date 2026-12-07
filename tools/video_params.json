@@ -1525,7 +1525,18 @@
       0
     ]
   ],
+  "lead_ticks": 300,
+  "vga_frame_clks": 420000,
+  "latch_clks": 2400,
   "accuracy": {
+    "mean": 83.3907,
+    "p10": 76.7083,
+    "worst": 75.0,
+    "worst_moment": 1450,
+    "below75": 0,
+    "moments": 6572
+  },
+  "accuracy_chip": {
     "mean": 83.3907,
     "p10": 76.7083,
     "worst": 75.0,

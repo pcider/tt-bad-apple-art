@@ -21,6 +21,15 @@ therefore shortens one moment by one tick every time a 50/3147 phase
 accumulator wraps, which makes the start tick of moment k exactly
 floor(k * 1258750 / 3147) = int(k / 30 * 25175000 / 2098).
 
+Display latch and lead: the RTL latches the segment's frame once per VGA
+frame (vy 522, 2400 clocks before the next frame starts), so a change reaches
+the screen up to one VGA frame late.  Every segment boundary therefore fires
+LEAD_TICKS song ticks early.  segment_for_tick models the RTL segment register
+(with the lead) and segment_on_screen models the picture of the VGA frame
+being scanned out at a given clock (with the latch).  The 'accuracy_chip'
+summary scores the picture on screen at t = k/30 s, which is what the chip
+shows; it must match 'accuracy' (the schedule itself) moment for moment.
+
 Uses only the Python standard library.  The npz reader understands the small
 subset of the .npy format that best.npz uses (uint8 and int64, C order).
 """
@@ -62,6 +71,13 @@ MOMENT_NUM = 1258750
 MOMENT_DEN = 3147
 MOMENT_PHASE_MAX = MOMENT_DEN
 MOMENT_PHASE_STEP = 50
+
+# Segment boundaries fire LEAD_TICKS song ticks before their moment boundary
+# (src/video_core.v LEAD_TICKS).  The picture latch at vy 522 is LATCH_CLKS
+# clocks before the VGA frame it feeds; a VGA frame is VGA_FRAME_CLKS clocks.
+LEAD_TICKS = 300
+VGA_FRAME_CLKS = 800 * 525
+LATCH_CLKS = 800 * (525 - 522)
 
 DEFAULT_NPZ = os.path.join(ROOT, '.scratch', 'ref', 'compress', 'best.npz')
 DEFAULT_SOURCE = os.path.join(ROOT, '.scratch', 'study', 'badapple80x60.bin')
@@ -138,6 +154,22 @@ def moment_for_tick(tick):
     return ((int(tick) + 1) * MOMENT_DEN - 1) // MOMENT_NUM
 
 
+def rtl_moment_for_tick(tick):
+    # Moment counter of the RTL after `tick` song ticks (boundaries LEAD_TICKS early).
+    return moment_for_tick(int(tick) + LEAD_TICKS)
+
+
+def vga_frame_at_clock(clk):
+    # VGA frame being scanned out at clock `clk` after reset.  Frame 0 shows
+    # segment 0 (rom_kf resets to its frame) but the simulators do not capture
+    # it, so it maps to frame 1, which shows the same segment.
+    return max(1, int(clk) // VGA_FRAME_CLKS)
+
+
+def tick_at_clock(clk):
+    return int(clk) // SONG_DIV
+
+
 def build_params(npz, source_path=None):
     frames = npz['frames']
     ids = npz['ids']
@@ -210,8 +242,17 @@ def build_params(npz, source_path=None):
         'starts': [int(s) for s in starts],
         'coarse_rows': coarse_rows,
     }
+    params['lead_ticks'] = LEAD_TICKS
+    params['vga_frame_clks'] = VGA_FRAME_CLKS
+    params['latch_clks'] = LATCH_CLKS
+    off = [k for k in range(N_MOMENTS)
+           if segment_on_screen(params, moment_clock(k)) != schedule_segment(params, k)]
+    if off:
+        raise ValueError('picture on screen differs from the schedule at %d moments, first %s'
+                         % (len(off), off[:10]))
     if source_path and os.path.exists(source_path):
         params['accuracy'] = score_source(params, source_path)
+        params['accuracy_chip'] = score_source(params, source_path, chip=True)
     return params
 
 
@@ -233,7 +274,19 @@ def _block_counts(rows80):
     return counts
 
 
-def score_source(params, source_path):
+def moment_clock(k):
+    # Clock count at t = k / 30 s after reset.
+    return (int(k) * CLOCK_HZ) // 30
+
+
+def schedule_segment(params, k):
+    j = bisect.bisect_right(params['starts'], k) - 1
+    return max(0, min(len(params['starts']) - 1, j))
+
+
+def score_source(params, source_path, chip=False):
+    # chip=False scores the schedule (segment of moment k); chip=True scores
+    # the picture the RTL has on screen at t = k / 30 s (lead and latch).
     with open(source_path, 'rb') as f:
         raw = f.read()
     if len(raw) != N_SRC * BYTES_PER_FRAME:
@@ -245,11 +298,10 @@ def score_source(params, source_path):
     durations = params['durations']
 
     def shown_frame(k):
-        j = bisect.bisect_right(starts, k) - 1
-        if j < 0:
-            j = 0
-        if j >= len(starts):
-            j = len(starts) - 1
+        if chip:
+            j = segment_on_screen(params, moment_clock(k))
+        else:
+            j = schedule_segment(params, k)
         return frames[frame_ids[j]]
 
     worst = 100.0
@@ -300,7 +352,8 @@ def score_source(params, source_path):
 
 
 def segment_for_tick(params, song_tick):
-    k = moment_for_tick(song_tick)
+    # Segment register of the RTL after `song_tick` song ticks.
+    k = rtl_moment_for_tick(song_tick)
     starts = params['starts']
     j = bisect.bisect_right(starts, k) - 1
     if j < 0:
@@ -308,6 +361,13 @@ def segment_for_tick(params, song_tick):
     if j >= len(starts):
         j = len(starts) - 1
     return j
+
+
+def segment_on_screen(params, clk):
+    # Segment shown by the VGA frame being scanned out at clock `clk`: the
+    # one latched LATCH_CLKS before that frame started.
+    n = vga_frame_at_clock(clk)
+    return segment_for_tick(params, tick_at_clock(n * VGA_FRAME_CLKS - LATCH_CLKS))
 
 
 def render_vga_frame_from_params(params, seg):
@@ -476,11 +536,12 @@ def main(argv=None):
 
     print('stored frames %d, segments %d, moments %d'
           % (params['stored_frames'], params['segments'], params['moments']))
-    acc = params.get('accuracy')
-    if acc:
-        print('mean %.4f p10 %.4f worst %.4f below75 %d (worst moment %d)'
-              % (acc['mean'], acc['p10'], acc['worst'], acc['below75'],
-                 acc['worst_moment']))
+    for key, label in (('accuracy', 'schedule'), ('accuracy_chip', 'on screen')):
+        acc = params.get(key)
+        if acc:
+            print('%-9s mean %.4f p10 %.4f worst %.4f below75 %d (worst moment %d)'
+                  % (label, acc['mean'], acc['p10'], acc['worst'], acc['below75'],
+                     acc['worst_moment']))
     print('wrote %s, %s, %s' % (args.out_verilog, args.out_schedule, args.out_json))
     return 0
 
