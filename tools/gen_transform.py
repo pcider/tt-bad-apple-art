@@ -37,12 +37,12 @@ FIELD_H = 48
 CELL = 10
 
 VARIANTS = {
-    'L2i': dict(study='pow2_N576_T4_6x4_f75', basis='pow2', frames=576, t_blk=4, u_modes=6, v_modes=4,
+    'L2k': dict(study='pow2_N768_T4_6x4_f75', basis='pow2', frames=768, t_blk=4, u_modes=6, v_modes=4,
                 r_rshift=1, ramp_shift=2, pad_k_bit=True,
-                note='6x4 pow2 basis + 4-frame WHT, 576 frames, 75% floor target'),
-    'L2j': dict(study='pow2_N640_T4_6x4_f75', basis='pow2', frames=640, t_blk=4, u_modes=6, v_modes=4,
+                note='6x4 pow2 basis + 4-frame WHT, 768 frames, 75% floor target'),
+    'L2m': dict(study='pow2_N896_T4_6x4_f75', basis='pow2', frames=896, t_blk=4, u_modes=6, v_modes=4,
                 r_rshift=1, ramp_shift=2, pad_k_bit=True,
-                note='6x4 pow2 basis + 4-frame WHT, 640 frames, 75% floor target'),
+                note='6x4 pow2 basis + 4-frame WHT, 896 frames, 75% floor target'),
     'S2': dict(study='S2_sa4_6x5_3D_N512_T4_f75', basis='sa4', frames=512, t_blk=4, u_modes=6, v_modes=5,
                r_rshift=2, ramp_shift=0, pad_k_bit=False,
                note='6x5 sa4 basis + 4-frame WHT, 512 frames (2.34 fps), >=75% floor'),
