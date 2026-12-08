@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pick RTL capture timestamps for the 56-frame / 237-segment video ROM.
+"""Pick RTL capture timestamps for the segment-scheduled video ROM.
 
 Writes test/out/cases.txt with lines "ticks expected_seg expected_frame".
 The cases cover the start, the first short moment, the shortest (one moment)
@@ -62,14 +62,24 @@ def main():
         add(seg_start[j] + 1, 'one-moment-tick-%d' % j)
         add(seg_end[j] + 1, 'after-one-moment-%d' % j)
 
-    # Segment 147 is one moment long and starts on a 399-tick moment, so it
-    # pins both the one-moment run and the fractional moment boundary.
-    for j in (18, 147):
+    # A one-moment segment that starts on a 399-tick moment pins both the
+    # one-moment run and the fractional moment boundary (segment 147 in the
+    # 56-frame design).  Fall back to the shortest segment if there is none.
+    def moment_ticks(k):
+        return (int(k + 1) * num) // den - (int(k) * num) // den
+
+    pinned = [j for j, (s, d) in enumerate(zip(starts, durs))
+              if d == 1 and moment_ticks(s) == 399]
+    if pinned:
+        pin = pinned[0]
+    else:
+        pin = min(range(len(durs)), key=lambda j: (durs[j], j))
+    for j in (min(18, len(durs) - 1), pin):
         add(seg_start[j] - 1, 'before-short-start-%d' % j)
         add(seg_start[j], 'short-start-%d' % j)
         add(seg_start[j] + 1, 'short-start-tick-%d' % j)
-    add(seg_end[147], 'last-tick-one-moment-147')
-    add(seg_end[147] + 1, 'after-one-moment-147')
+    add(seg_end[pin], 'last-tick-one-moment-%d' % pin)
+    add(seg_end[pin] + 1, 'after-one-moment-%d' % pin)
 
     long_seg = max(range(len(durs)), key=lambda j: durs[j])
     add((seg_start[long_seg] + seg_end[long_seg]) // 2, 'long-hold-%d' % long_seg)

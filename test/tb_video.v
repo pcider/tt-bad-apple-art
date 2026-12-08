@@ -1,7 +1,7 @@
 `default_nettype none
 `timescale 1ns / 1ps
 
-// Video verification testbench for the 56-frame / 237-segment ROM.
+// Video verification testbench for the segment-scheduled video ROM.
 // SONG_DIV_MAX=0 makes one clock equal one 12 kHz song tick.  test/make_cases.py
 // writes test/out/cases.txt ("ticks expected_seg expected_frame"); the bench
 // advances to each tick, pauses, waits for vertical blanking so the tear-free
@@ -122,17 +122,17 @@ module tb_video;
                dut.video_core_i.rom_kf, exp_seg, exp_frame);
       $fwrite(ofd, "%0d %0d %0d %0d\n", target, dut.video_core_i.seg,
               dut.video_core_i.cur_frame, dut.video_core_i.rom_kf);
-      if (dut.video_core_i.seg !== exp_seg[7:0]) begin
+      if (dut.video_core_i.seg !== exp_seg) begin
         mism = mism + 1;
         $display("SEG_MISMATCH t%0d got %0d expected %0d", target,
                  dut.video_core_i.seg, exp_seg);
       end
-      if (dut.video_core_i.cur_frame !== exp_frame[5:0]) begin
+      if (dut.video_core_i.cur_frame !== exp_frame) begin
         mism = mism + 1;
         $display("FRAME_MISMATCH t%0d got %0d expected %0d", target,
                  dut.video_core_i.cur_frame, exp_frame);
       end
-      if (dut.video_core_i.rom_kf !== exp_frame[5:0]) begin
+      if (dut.video_core_i.rom_kf !== exp_frame) begin
         mism = mism + 1;
         $display("LATCH_MISMATCH t%0d got %0d expected %0d", target,
                  dut.video_core_i.rom_kf, exp_frame);

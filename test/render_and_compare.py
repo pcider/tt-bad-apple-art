@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare captured 640x480 frames with the seg56 Python reference renderer.
+"""Compare captured 640x480 frames with the segment-schedule Python reference renderer.
 
 Reads test/out/cases.txt ("ticks expected_seg expected_frame") and
 test/out/observed.txt ("ticks seg frame rom_kf"), then checks each raw frame
