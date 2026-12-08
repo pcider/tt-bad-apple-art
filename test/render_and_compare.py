@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-# Converts raw 640x480 monochrome frames from tb_video.v into PNGs using only
+# Converts raw 640x480 grey frames from tb_video.v into PNGs using only
 # Python stdlib (zlib + struct) and compares them pixel-exact against the
-# reference renderer in tools/gen_video_rom.py.
+# reference renderer in tools/gen_video_rom.py (grey edges, and hard
+# black/white edges for the *_hard captures taken with ui_in[1]=1).
 
 import json
 import os
@@ -41,16 +42,18 @@ def main():
     n_kf = params['keyframes']
 
     cases = [
-        ('frame_014s', 168000),
-        ('frame_029s', 348000),
-        ('frame_060s', 720000),
-        ('frame_121s', 1452000),
+        ('frame_014s', 168000, False),
+        ('frame_029s', 348000, False),
+        ('frame_060s', 720000, False),
+        ('frame_060s_hard', 720000, True),
+        ('frame_121s', 1452000, False),
+        ('frame_121s_hard', 1452000, True),
     ]
 
     total_mismatches = 0
     total_pixels = 0
 
-    for name, song_ticks in cases:
+    for name, song_ticks, hard in cases:
         raw_path = os.path.join(ROOT, 'test', 'out', name + '.raw')
         png_path = os.path.join(ROOT, 'test', 'out', name + '.png')
         with open(raw_path, 'rb') as f:
@@ -62,7 +65,7 @@ def main():
         write_gray_png(png_path, 640, 480, sim_rows)
 
         kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx, hard_edges=hard)
 
         mismatches = 0
         for y in range(480):

@@ -7,7 +7,8 @@
  *
  * Pinout:
  *   ui_in[0]   : pause (1 = freeze song and video; VGA sync continues)
- *   uo_out     : Tiny VGA PMOD {HSYNC, B0, G0, R0, VSYNC, B1, G1, R1}
+ *   ui_in[1]   : hard edges (0 = grey anti-aliased edges, 1 = original black/white Scale2x)
+ *   uo_out     : Tiny VGA PMOD {HSYNC, B0, G0, R0, VSYNC, B1, G1, R1}, grey = R = G = B
  *   uio_out[7] : 1-bit audio square wave (TT Audio PMOD convention)
  *   uio_out[6] : inverted audio (differential piezo/speaker)
  */
@@ -27,7 +28,8 @@ module tt_um_pcider_bad_apple_vga #(
     input  wire       rst_n     // active-low synchronous reset
 );
 
-  wire pause = ui_in[0];
+  wire pause      = ui_in[0];
+  wire hard_edges = ui_in[1];
 
   // Single-clock 12 kHz enable divider: 25,175,000 / 2098 = 11,999.523 Hz (-0.0040% error)
   reg [11:0] song_div;
@@ -74,15 +76,16 @@ module tt_um_pcider_bad_apple_vga #(
   );
 
   // Racing-the-beam video engine synchronized to song_en
-  wire px_out;
-  wire hsync_out;
-  wire vsync_out;
+  wire [1:0] px_out;
+  wire       hsync_out;
+  wire       vsync_out;
 
   video_core video_core_i (
       .clk      (clk),
       .rst_n    (rst_n),
       .song_en  (song_en),
       .song_wrap(song_wrap),
+      .hard_edges(hard_edges),
       .hx       (hx),
       .vy       (vy),
       .hsync_in (vga_hsync),
@@ -94,13 +97,14 @@ module tt_um_pcider_bad_apple_vga #(
   );
 
   // Tiny VGA PMOD: uo[0]=R1, [1]=G1, [2]=B1, [3]=VSYNC, [4]=R0, [5]=G0, [6]=B0, [7]=HSYNC
-  assign uo_out  = {hsync_out, px_out, px_out, px_out, vsync_out, px_out, px_out, px_out};
+  // 2-bit grey level px_out: MSB on R1/G1/B1, LSB on R0/G0/B0
+  assign uo_out  = {hsync_out, {3{px_out[0]}}, vsync_out, {3{px_out[1]}}};
 
   // Differential 1-bit audio on uio[7] (+) and uio[6] (-)
   assign uio_out = {player_out[0], ~player_out[0], 6'b000000};
   assign uio_oe  = 8'b1100_0000;
 
-  wire _unused = &{ena, ui_in[7:1], uio_in, player_out[7:1], 1'b0};
+  wire _unused = &{ena, ui_in[7:2], uio_in, player_out[7:1], 1'b0};
 
 endmodule
 

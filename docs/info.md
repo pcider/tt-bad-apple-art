@@ -18,13 +18,15 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
   - Stores **131 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.598 fps`, one new picture every 1.7 s), reconstructed via Scale2x to **32x24 effective resolution** and scaled 20x20 to fill the entire 640x480 VGA frame cleanly.
   - The keyframe counter advances strictly on the 12 kHz song enable (`20,067` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
   - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and Scale2x reads purely from flip-flops.
+  - **Grey edges (default, `ui[1] = 0`)**: at display time only (the stored frames are unchanged), each 20x20 Scale2x quadrant looks at the same 2x2 block of coarse pixels as Scale2x and draws its edges with the PMOD's 4 grey levels: corners are cut along a 45-degree line with a 3-step grey ramp, straight cell edges get 2 px of light grey on the white side and 2 px of dark grey on the black side. `ui[1] = 1` gives the original black-and-white Scale2x picture.
 
 ## Pinout
 
 | Pin | Direction | Function |
 |---|---|---|
 | `ui[0]` | Input | `pause` (1 freezes song and video together; VGA sync keeps running) |
-| `ui[7:1]` | Input | Unused |
+| `ui[1]` | Input | `hard edges` (0 = grey anti-aliased edges, 1 = original black-and-white Scale2x) |
+| `ui[7:2]` | Input | Unused |
 | `uo[0]` | Output | Tiny VGA `R1` |
 | `uo[1]` | Output | Tiny VGA `G1` |
 | `uo[2]` | Output | Tiny VGA `B1` |
@@ -37,13 +39,13 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 | `uio[6]` | Output | Inverted 1-bit audio (`audio -`, differential piezo/speaker) |
 | `uio[5:0]` | Input (Hi-Z) | Unused (`uio_oe = 8'b1100_0000`) |
 
-All six colour bits (`R1, G1, B1, R0, G0, B0`) are driven identically to produce high-contrast black-and-white silhouettes.
+The picture is grey: `R1 = G1 = B1` carry the high bit and `R0 = G0 = B0` the low bit of a 2-bit level (0, 85, 170, 255). With `ui[1] = 1` all six colour bits are driven identically (pure black and white).
 
 ## How to test
 
 1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
 2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
-3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, and release `rst_n`.
+3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0` (and `ui[1] = 0` for grey edges, `1` for the original hard edges), and release `rst_n`.
 4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; pulse `rst_n` low to restart from the beginning.
 
 ## External hardware

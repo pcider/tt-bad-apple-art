@@ -457,8 +457,55 @@ def emit_strategy3b_verilog(out_path, kf_bands, params):
         f.write('\n'.join(lines))
 
 
-def render_vga_frame_from_params(params, kf_idx):
+def grey_edge_level(c, h, v, d, u, w, scale_m1):
+    # Grey-edge level 0..3 of one VGA pixel (src/video_core.v, hard_edges=0).
+    # c: this coarse pixel; h, v, d: horizontal, vertical, diagonal neighbours
+    # toward the pixel's Scale2x quadrant; u, w: pixel distance from the
+    # quadrant's outer vertical and horizontal edges.
+    ch, cv, cd = h ^ c, v ^ c, d ^ c
+    if ch and cv and cd:
+        # 45-degree cut through the pixels with u + w = scale_m1; those get the light grey for either c
+        q = u + w + c - (scale_m1 + 1)
+        if q < -3:
+            lc = 0
+        elif q < 0:
+            lc = 1
+        elif q < 3:
+            lc = 2
+        else:
+            lc = 3
+    elif ch and cd and not cv:
+        lc = 2 if u < 2 else 3
+    elif cv and cd and not ch:
+        lc = 2 if w < 2 else 3
+    elif ch and cv and not cd:
+        lc = 2 if u == 0 and w == 0 else 3
+    elif cv and not ch and not cd:
+        # the odd neighbour's 45-degree cut ends at this quadrant's inner corner
+        lc = 2 if u + (1 - c) >= w + scale_m1 - 1 else 3
+    elif ch and not cv and not cd:
+        lc = 2 if w + (1 - c) >= u + scale_m1 - 1 else 3
+    else:
+        lc = 3
+    return lc if c else 3 - lc
+
+
+def quadrant_axis(n_lo, scale):
+    # Per display position along one axis: (coarse index, neighbour index, distance from the outer edge)
+    out = []
+    for e in range(n_lo * 2 * scale):
+        lo = e // (2 * scale)
+        sub = e % scale
+        if (e // scale) & 1:
+            out.append((lo, min(n_lo - 1, lo + 1), scale - 1 - sub))
+        else:
+            out.append((lo, max(0, lo - 1), sub))
+    return out
+
+
+def render_vga_frame_from_params(params, kf_idx, hard_edges=False):
     # Pure-Python reference matching src/video_core.v pixel-for-pixel at 640x480.
+    # Bytes are grey levels 0, 85, 170, 255; hard_edges (ui[1]=1) is the black/white Scale2x.
     w_lo = params['coarse_width']
     h_lo = params['coarse_height']
     scale = params['vga_scale']
@@ -468,6 +515,26 @@ def render_vga_frame_from_params(params, kf_idx):
     disp_h = params['vga_disp_h']
     kf_idx = max(0, min(params['keyframes'] - 1, kf_idx))
     rows_lo = params['coarse_rows'][kf_idx]
+
+    if not hard_edges:
+        xs = quadrant_axis(w_lo, scale)
+        ys = quadrant_axis(h_lo, scale)
+        frame = []
+        for vy in range(VGA_H):
+            if vy < y_off or vy >= y_off + disp_h:
+                frame.append(bytes(VGA_W))
+                continue
+            ly, ny, w = ys[vy - y_off]
+            rc = rows_lo[ly]
+            rn = rows_lo[ny]
+            row_out = bytearray(VGA_W)
+            for ex, (lx, nx, u) in enumerate(xs):
+                lv = grey_edge_level((rc >> lx) & 1, (rc >> nx) & 1, (rn >> lx) & 1, (rn >> nx) & 1,
+                                     u, w, scale - 1)
+                row_out[x_off + ex] = lv * 85
+            frame.append(bytes(row_out))
+        return frame
+
     rows_hi = scale2x_frame_int(rows_lo, w_lo, h_lo)
 
     frame = []

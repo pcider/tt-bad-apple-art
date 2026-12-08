@@ -45,8 +45,9 @@ async def test_project(dut):
         # Tiny VGA PMOD bits: [7]=HSYNC, [6]=B0, [5]=G0, [4]=R0, [3]=VSYNC, [2]=B1, [1]=G1, [0]=R1
         hs = (uo >> 7) & 1
         vs = (uo >> 3) & 1
-        rgb_mask = uo & 0x77
-        assert rgb_mask in (0x00, 0x77), f'non-monochrome RGB bits at cyc {cyc}: {uo:#04x}'
+        # Grey only (4 levels): R1 = G1 = B1 and R0 = G0 = B0
+        assert (uo & 0x07) in (0x00, 0x07) and (uo & 0x70) in (0x00, 0x70), \
+            f'non-grey RGB bits at cyc {cyc}: {uo:#04x}'
 
         if hs == 0:
             hsync_low += 1

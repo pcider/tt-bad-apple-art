@@ -7,7 +7,9 @@
 // (ui_in[0]=1) to freeze song + video, waits for vertical blanking so the
 // frame latches tear-free, and dumps each 640x480 active frame from uo_out
 // to raw binary files in test/out/ for PNG conversion and pixel-exact
-// comparison against tools/gen_video_rom.py.
+// comparison against tools/gen_video_rom.py. Frames are captured with grey
+// edges (ui_in[1]=0, the default) and two of them again with hard black/white
+// edges (ui_in[1]=1). Bytes are the 2-bit grey level times 85.
 module tb_video;
 
   reg clk = 1'b0;
@@ -77,9 +79,11 @@ module tb_video;
         for (x = 0; x < 640; x = x + 1) begin
           #1;
           uo_s = uo_out;
-          if ((uo_s & 8'h77) != 8'h00 && (uo_s & 8'h77) != 8'h77)
+          // Grey only: R1 = G1 = B1 and R0 = G0 = B0
+          if (((uo_s & 8'h07) != 8'h00 && (uo_s & 8'h07) != 8'h07) ||
+              ((uo_s & 8'h70) != 8'h00 && (uo_s & 8'h70) != 8'h70))
             rgb_err = rgb_err + 1;
-          px_byte = uo_s[0] ? 8'hFF : 8'h00;
+          px_byte = {uo_s[0], uo_s[4]} * 8'd85;
           $fwrite(fd, "%c", px_byte);
           @(posedge clk);
         end
@@ -110,9 +114,15 @@ module tb_video;
 
     advance_song_ticks(720000);
     capture_frame("test/out/frame_060s.raw");
+    ui_in[1] = 1'b1;
+    capture_frame("test/out/frame_060s_hard.raw");
+    ui_in[1] = 1'b0;
 
     advance_song_ticks(1452000);
     capture_frame("test/out/frame_121s.raw");
+    ui_in[1] = 1'b1;
+    capture_frame("test/out/frame_121s_hard.raw");
+    ui_in[1] = 1'b0;
 
     $display("TB_VIDEO: rgb_err=%0d", rgb_err);
     if (rgb_err == 0)

@@ -6,8 +6,12 @@
  * - Derives keyframe index directly from the 12 kHz song clock enable.
  * - Reads one coarse row at a time from video_rom into registered row buffers
  *   (row_cur, row_nb), keeping ROM timing isolated to a single clock period.
- * - Applies symmetric 4-neighbor Scale2x/EPX corner rounding and scales to
- *   640x480 VGA with optional centered black borders.
+ * - Grey edges (hard_edges=0): signed-distance edge shapes (45-degree corner
+ *   cuts) anti-aliased with the Tiny VGA PMOD's 4 grey levels, drawn at
+ *   display time from the same two row buffers; no change to stored frames.
+ * - Hard edges (hard_edges=1): the original symmetric 4-neighbor Scale2x/EPX
+ *   corner rounding in pure black and white.
+ * - Scales to 640x480 VGA with optional centered black borders.
  */
 
 `default_nettype none
@@ -17,12 +21,13 @@ module video_core (
     input  wire       rst_n,
     input  wire       song_en,
     input  wire       song_wrap,
+    input  wire       hard_edges,
     input  wire [9:0] hx,
     input  wire [9:0] vy,
     input  wire       hsync_in,
     input  wire       vsync_in,
     input  wire       active_in,
-    output reg        px_out,
+    output reg  [1:0] px_out,
     output reg        hsync_out,
     output reg        vsync_out
 );
@@ -73,7 +78,9 @@ module video_core (
   reg [31:0] row_cur;
   reg [31:0] row_nb;
 
-  // Effective coordinate and pixel-repeat counters
+  // Effective coordinate and pixel-repeat counters. x_sub/y_sub count up on
+  // half 0 and down on half 1, so they are the distance (u, w) of the pixel
+  // from the outer edges of its Scale2x quadrant.
   reg [4:0] x_sub;
   reg [5:0] eff_x;
   reg [4:0] y_sub;
@@ -88,6 +95,9 @@ module video_core (
   wire [4:0] ly     = eff_y[5:1];
   wire       y_half = eff_y[0];
 
+  wire x_sub_end = x_half ? (x_sub == 5'd0) : (x_sub == scale_m1);
+  wire y_sub_end = y_half ? (y_sub == 5'd0) : (y_sub == scale_m1);
+
   wire [4:0] nx = x_half ? ((lx == w_lo_m1) ? lx : (lx + 5'd1))
                          : ((lx == 5'd0)    ? 5'd0 : (lx - 5'd1));
 
@@ -99,7 +109,41 @@ module video_core (
   wire v_nb  = row_nb[lx];
   wire d_nb  = row_nb[nx];
   wire smooth_px = ((h_nb == v_nb) && (h_nb == d_nb)) ? h_nb : c_px;
-  wire vis_px    = in_vid ? smooth_px : 1'b0;
+
+  // Grey edges: neighbour-difference pattern of the quadrant's 2x2 block
+  //   111 corner      : 45-degree cut through the pixels at u + w = scale_m1,
+  //                     3 px per grey step; those on-line pixels get the light
+  //                     grey whatever c is, so cuts in neighbouring cells line up
+  //   101 / 011 edge  : 2 px of the middle grey on each side of the cell edge
+  //   110 saddle      : middle grey at the shared corner
+  //   010 / 100       : the 45-degree cut of the odd neighbour ends at this
+  //                     quadrant's inner corner; finish its grey ramp here
+  //   else            : solid c
+  // lc is the level of colour c (3 = full c); a black c shows 3 - lc.
+  wire ch = h_nb ^ c_px;
+  wire cv = v_nb ^ c_px;
+  wire cd = d_nb ^ c_px;
+
+  wire [5:0] q      = {1'b0, x_sub} + {1'b0, y_sub} + {5'd0, c_px};
+  wire [5:0] q_mid  = {1'b0, scale_m1} + 6'd1;
+  // spill: sp_a + ~c >= sp_b + scale_m1 - 1, written with 2-bit compares
+  wire [4:0] sp_a  = cv ? x_sub : y_sub;
+  wire [4:0] sp_b  = cv ? y_sub : x_sub;
+  wire [4:0] sp_k  = sp_a - (scale_m1 - 5'd3);
+  wire       spill = (sp_a >= scale_m1 - 5'd2) && (sp_b < 5'd3) &&
+                     ({1'b0, sp_k[1:0]} > ({1'b0, sp_b[1:0]} + {2'b00, c_px}));
+  wire [1:0] lc_diag = (q < q_mid - 6'd3) ? 2'd0 :
+                       (q < q_mid)         ? 2'd1 :
+                       (q < q_mid + 6'd3)  ? 2'd2 : 2'd3;
+  wire [1:0] lc = (ch & cv & cd)   ? lc_diag :
+                  (ch & ~cv & cd)  ? ((x_sub < 5'd2) ? 2'd2 : 2'd3) :
+                  (~ch & cv & cd)  ? ((y_sub < 5'd2) ? 2'd2 : 2'd3) :
+                  (ch & cv & ~cd)  ? (((x_sub | y_sub) == 5'd0) ? 2'd2 : 2'd3) :
+                  ((cv ^ ch) & ~cd) ? (spill ? 2'd2 : 2'd3) : 2'd3;
+  wire [1:0] grey_px = lc ^ {2{~c_px}};
+
+  wire [1:0] vis_px = !in_vid    ? 2'b00 :
+                      hard_edges ? {2{smooth_px}} : grey_px;
 
   always @(posedge clk) begin
     if (!rst_n) begin
@@ -113,7 +157,7 @@ module video_core (
       eff_x     <= 6'd0;
       y_sub     <= 5'd0;
       eff_y     <= 6'd0;
-      px_out    <= 1'b0;
+      px_out    <= 2'b00;
       hsync_out <= 1'b1;
       vsync_out <= 1'b1;
     end else begin
@@ -132,30 +176,28 @@ module video_core (
         end
       end
 
-      // 2. Horizontal effective coordinate counter
+      // 2. Horizontal effective coordinate counter (up on x_half=0, down on x_half=1)
       if ((hx == 10'd799) || (hx < x_off)) begin
         x_sub <= 5'd0;
         eff_x <= 6'd0;
       end else if (in_x) begin
-        if (x_sub == scale_m1) begin
-          x_sub <= 5'd0;
+        if (x_sub_end) begin
           eff_x <= eff_x + 6'd1;
         end else begin
-          x_sub <= x_sub + 5'd1;
+          x_sub <= x_half ? (x_sub - 5'd1) : (x_sub + 5'd1);
         end
       end
 
-      // 3. Vertical effective coordinate counter
+      // 3. Vertical effective coordinate counter (up on y_half=0, down on y_half=1)
       if (hx == 10'd799) begin
         if (vy == 10'd524) begin
           y_sub <= 5'd0;
           eff_y <= 6'd0;
         end else if (in_y) begin
-          if (y_sub == scale_m1) begin
-            y_sub <= 5'd0;
+          if (y_sub_end) begin
             eff_y <= eff_y + 6'd1;
           end else begin
-            y_sub <= y_sub + 5'd1;
+            y_sub <= y_half ? (y_sub - 5'd1) : (y_sub + 5'd1);
           end
         end
       end
@@ -167,7 +209,7 @@ module video_core (
       end else if ((vy == 10'd522) && (hx == 10'd4)) begin
         row_cur <= rom_data & w_mask;
         row_nb  <= rom_data & w_mask;
-      end else if (in_y && (y_sub == scale_m1)) begin
+      end else if (in_y && y_sub_end) begin
         if (!y_half) begin
           if (hx == 10'd680) begin
             rom_y <= ly_next;
