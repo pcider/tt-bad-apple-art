@@ -4,6 +4,9 @@
  *
  * Strategy 5 racing-the-beam video engine:
  * - Derives keyframe index directly from the 12 kHz song clock enable.
+ * - Hero inserts (video_hero): extra stored pictures shown between two
+ *   switch points of the same keyframe time base, then the regular keyframe
+ *   returns; the regular keyframes and their cadence are unchanged.
  * - Reads one coarse row at a time from video_rom into registered row buffers
  *   (row_cur, row_nb), keeping ROM timing isolated to a single clock period.
  * - Applies symmetric 4-neighbor Scale2x/EPX corner rounding and scales to
@@ -58,6 +61,23 @@ module video_core (
   reg [15:0] kf_tick;
   reg [8:0]  kf_song;
 
+  // Hero inserts: at most one per regular keyframe.  video_hero gives the current
+  // keyframe's start and end 256-tick blocks; hero_on turns on when kf_tick enters the
+  // start block, off at the end block, and is cleared at every keyframe boundary.
+  // Blocks are chosen between two vy 522 latches, so every VGA frame shows the
+  // scheduled picture.  The hero of keyframe k is stored at ROM index 256 + k.
+  reg        hero_on;
+  wire       hero_match;
+  wire [8:0] hero_kf;
+
+  video_hero hero_i (
+      .kf     (kf_song),
+      .tick   (kf_tick),
+      .on     (hero_on),
+      .match  (hero_match),
+      .hero_kf(hero_kf)
+  );
+
   // Tear-free keyframe index latched once per VGA frame during vertical blank
   reg [8:0]  rom_kf;
   reg [4:0]  rom_y;
@@ -105,6 +125,7 @@ module video_core (
     if (!rst_n) begin
       kf_tick   <= 16'd0;
       kf_song   <= 9'd0;
+      hero_on   <= 1'b0;
       rom_kf    <= 9'd0;
       rom_y     <= 5'd0;
       row_cur   <= 32'd0;
@@ -130,6 +151,13 @@ module video_core (
         end else begin
           kf_tick <= kf_tick + 16'd1;
         end
+      end
+
+      // 1b. Hero insert switching on the same time base
+      if (song_wrap || (song_en && (kf_tick == ticks_per_kf_m1))) begin
+        hero_on <= 1'b0;
+      end else if (hero_match) begin
+        hero_on <= ~hero_on;
       end
 
       // 2. Horizontal effective coordinate counter
@@ -162,7 +190,7 @@ module video_core (
 
       // 4. Registered ROM prefetch and row-buffer swap during blanking
       if ((vy == 10'd522) && (hx == 10'd0)) begin
-        rom_kf <= kf_song & kf_mask;
+        rom_kf <= hero_on ? hero_kf : (kf_song & kf_mask);
         rom_y  <= 5'd0;
       end else if ((vy == 10'd522) && (hx == 10'd4)) begin
         row_cur <= rom_data & w_mask;

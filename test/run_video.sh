@@ -7,6 +7,8 @@ cd "$ROOT_DIR"
 mkdir -p test/out .scratch/tmp
 export TMPDIR="$ROOT_DIR/.scratch/tmp"
 
+python3 test/make_cases.py
+
 iverilog -g2005 -Wall -o .scratch/tmp/tb_video.vvp \
     src/project.v \
     src/player.v \

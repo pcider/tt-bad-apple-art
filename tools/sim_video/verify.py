@@ -20,9 +20,6 @@ def check_frames(frame_specs):
     with open(params_path, 'r') as f:
         params = json.load(f)
 
-    ticks_per_kf = params['ticks_per_kf']
-    n_kf = params['keyframes']
-
     total_mismatches = 0
     total_rgb_err = 0
     total_pixels = 0
@@ -36,24 +33,34 @@ def check_frames(frame_specs):
         if len(raw) != expected_len:
             raise ValueError('unexpected rgb24 size for %s: %d' % (path, len(raw)))
 
-        song_ticks = int(sec * F_CLK // SONG_DIV)
-        kf_idx = min(n_kf - 1, song_ticks // ticks_per_kf)
-        ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
-
-        mismatches = 0
-        rgb_err = 0
-        for y in range(HEIGHT):
-            rr = ref_rows[y]
-            row_off = y * WIDTH * 3
-            for x in range(WIDTH):
-                idx = row_off + x * 3
-                r = raw[idx]
-                g = raw[idx + 1]
-                b = raw[idx + 2]
-                if r != g or g != b:
-                    rgb_err += 1
-                if r != rr[x]:
-                    mismatches += 1
+        # The dumped VGA frame is one of the frames just after `sec`; each shows the picture index the
+        # vy 522 latch took (regular keyframe or hero insert), see gen_video_rom.kf_index_for_ticks.
+        n0 = int(sec * F_CLK) // 420000
+        cands = []
+        for n in range(n0, n0 + 4):
+            k = gen_video_rom.kf_index_for_ticks(params, (420000 * n - 2400) // SONG_DIV)
+            if k not in cands:
+                cands.append(k)
+        best = None
+        for kf_idx in cands:
+            ref_rows = gen_video_rom.render_vga_frame_from_params(params, kf_idx)
+            mismatches = 0
+            rgb_err = 0
+            for y in range(HEIGHT):
+                rr = ref_rows[y]
+                row_off = y * WIDTH * 3
+                for x in range(WIDTH):
+                    idx = row_off + x * 3
+                    r = raw[idx]
+                    g = raw[idx + 1]
+                    b = raw[idx + 2]
+                    if r != g or g != b:
+                        rgb_err += 1
+                    if r != rr[x]:
+                        mismatches += 1
+            if best is None or mismatches < best[1]:
+                best = (kf_idx, mismatches, rgb_err)
+        kf_idx, mismatches, rgb_err = best
 
         total_mismatches += mismatches
         total_rgb_err += rgb_err

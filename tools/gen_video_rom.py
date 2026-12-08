@@ -305,13 +305,77 @@ def evaluate_strategy3b(raw, n_src, w_hi, h_hi, n_kf, n_bands):
     }
 
 
+HERO_NONE_BLK = 127
+
+
+def hero_layout(params):
+    # Per-keyframe hero slots: the hero of regular keyframe k sits at ROM index 256 + k
+    hs = params.get('heroes')
+    if not hs:
+        return 0, 0, 1
+    return len(hs['kf_slots']), 256, 9
+
+
+def hero_slot_map(params):
+    hs = params.get('heroes')
+    if not hs:
+        return {}
+    return {int(k): (i, int(sb), int(eb)) for i, (k, sb, eb) in enumerate(hs['kf_slots'])}
+
+
+def hero_state_for_ticks(params, song_ticks):
+    # (hero_on, hero number) of src/video_core.v once its song tick counter has reached song_ticks:
+    # kf_tick = song_ticks mod ticks_per_kf; hero_on turns on when kf_tick enters start block sb
+    # (kf_tick[14:8] == sb), off at end block eb, and is cleared at every keyframe boundary.
+    slots = hero_slot_map(params)
+    tpk = params['ticks_per_kf']
+    k = kf_song_for_ticks(params, song_ticks)
+    if k not in slots:
+        return 0, -1
+    i, sb, eb = slots[k]
+    blk = (int(song_ticks) % tpk) >> int(params['heroes']['g_bits'])
+    return (1 if sb <= blk < eb else 0), i
+
+
+def kf_song_for_ticks(params, song_ticks):
+    return min(params['keyframes'] - 1, int(song_ticks) // params['ticks_per_kf'])
+
+
+def kf_index_for_ticks(params, song_ticks):
+    # Picture index the vy 522 latch takes (rom_kf) when the song tick counter is at song_ticks
+    on, h = hero_state_for_ticks(params, song_ticks)
+    k = kf_song_for_ticks(params, song_ticks)
+    if on:
+        return hero_layout(params)[1] + k
+    return k
+
+
+def all_frames_for_params(params):
+    # [(rom index, coarse rows)] for every stored picture
+    frames = [(k, params['coarse_rows'][k]) for k in range(params['keyframes'])]
+    n, base, _ = hero_layout(params)
+    if n:
+        frames += [(base + int(k), params['heroes']['coarse_rows'][i])
+                   for i, (k, _, _) in enumerate(params['heroes']['kf_slots'])]
+    return frames
+
+
+def hdelta_row(v, w):
+    return (v ^ (v << 1)) & ((1 << w) - 1)
+
+
 def emit_strategy5_verilog(out_path, kf_lo, params):
     w_lo = params['coarse_width']
     h_lo = params['coarse_height']
     n_kf = params['keyframes']
+    n_hero, hero_base, hcb = hero_layout(params)
+    enc = params.get('rom_encoding', 'direct')
     kfb = max(1, (n_kf - 1).bit_length())
+    if n_hero:
+        kfb = 9
     yb = max(1, (h_lo - 1).bit_length())
     ab = kfb + yb
+    frames = all_frames_for_params(dict(params, coarse_rows=kf_lo))
 
     lines = [
         '/*',
@@ -323,6 +387,20 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         ' * Full 219.07s time-averaged accuracy: %.2f%% | Static KF accuracy: %.2f%%.' % (
             params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
         ),
+    ]
+    if n_hero:
+        lines += [
+            ' * Hero inserts: %d extra window-consensus frames, the hero of keyframe k at ROM index' % n_hero,
+            ' * %d + k, shown between two 256-tick blocks of that keyframe (video_hero), on top' % hero_base,
+            ' * of the unchanged regular keyframes.',
+        ]
+    if enc == 'bank_hdelta':
+        lines += [
+            ' * ROM encoding: frame-banked horizontal delta. Each picture is one %d-entry case' % h_lo,
+            ' * on the row (address y ^ 1) storing d[0]=row[0], d[x]=row[x]^row[x-1]; the picture index selects',
+            ' * the bank and an XOR prefix chain rebuilds the plain row (same data as direct).',
+        ]
+    lines += [
         ' * SPDX-License-Identifier: Apache-2.0',
         ' */',
         '',
@@ -359,27 +437,52 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         '    input  wire [4:0]  y,',
         '    output wire [31:0] row',
         ');',
-        '    wire [%d:0] addr = {kf[%d:0], y[%d:0]};' % (ab - 1, kfb - 1, yb - 1),
-        '    reg [%d:0] row_lo;' % (w_lo - 1),
-        '',
-        '    always @(*) begin',
-        '        case (addr)',
     ]
 
-    for k in range(n_kf):
-        g_lo = kf_lo[k]
-        for yy in range(h_lo):
-            addr = (k << yb) | yy
-            val = g_lo[yy]
-            bits = ''.join('1' if (val >> x) & 1 else '0' for x in range(w_lo - 1, -1, -1))
-            lines.append('            %d\'d%d: row_lo = %d\'b%s;' % (ab, addr, w_lo, bits))
-
-    lines.extend([
-        '            default: row_lo = %d\'bx;' % w_lo,
-        '        endcase',
-        '    end',
-        '',
-    ])
+    if enc == 'bank_hdelta':
+        # The bank address is y ^ 1, not the rom_y register itself: yosys turns each bank case into a
+        # small ROM and would otherwise merge rom_y into every bank as its own address register.
+        lines += ['    wire [%d:0] ya = y[%d:0] ^ %d\'d1;' % (yb - 1, yb - 1, yb)]
+        for idx, g_lo in frames:
+            lines += ['    reg [%d:0] b%d;' % (w_lo - 1, idx), '    always @(*) begin', '        case (ya)']
+            for yy in range(h_lo):
+                lines.append('            %d\'d%d: b%d = %d\'h%0*x;' % (
+                    yb, yy ^ 1, idx, w_lo, (w_lo + 3) // 4, hdelta_row(g_lo[yy], w_lo)))
+            lines += ['            default: b%d = %d\'bx;' % (idx, w_lo), '        endcase', '    end']
+        lines += ['    reg [%d:0] d;' % (w_lo - 1), '    always @(*) begin', '        case (kf[%d:0])' % (kfb - 1)]
+        for idx, _ in frames:
+            lines.append('            %d\'d%d: d = b%d;' % (kfb, idx, idx))
+        lines += [
+            '            default: d = %d\'bx;' % w_lo,
+            '        endcase',
+            '    end',
+            '    // prefix XOR: row_lo[x] = d[0] ^ ... ^ d[x]',
+            '    wire [%d:0] row_lo;' % (w_lo - 1),
+            '    assign row_lo[0] = d[0];',
+        ]
+        for x in range(1, w_lo):
+            lines.append('    assign row_lo[%d] = row_lo[%d] ^ d[%d];' % (x, x - 1, x))
+        lines.append('')
+    else:
+        lines += [
+            '    wire [%d:0] addr = {kf[%d:0], y[%d:0]};' % (ab - 1, kfb - 1, yb - 1),
+            '    reg [%d:0] row_lo;' % (w_lo - 1),
+            '',
+            '    always @(*) begin',
+            '        case (addr)',
+        ]
+        for k, g_lo in frames:
+            for yy in range(h_lo):
+                addr = (k << yb) | yy
+                val = g_lo[yy]
+                bits = ''.join('1' if (val >> x) & 1 else '0' for x in range(w_lo - 1, -1, -1))
+                lines.append('            %d\'d%d: row_lo = %d\'b%s;' % (ab, addr, w_lo, bits))
+        lines.extend([
+            '            default: row_lo = %d\'bx;' % w_lo,
+            '        endcase',
+            '    end',
+            '',
+        ])
 
     if w_lo < 32:
         lines.append('    assign row = {%d\'b0, row_lo};' % (32 - w_lo))
@@ -393,17 +496,63 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         unused_parts.append('y[4:%d]' % yb)
     if unused_parts:
         lines.append('    wire _unused = &{%s, 1\'b0};' % ', '.join(unused_parts))
-
-    lines.extend([
-        'endmodule',
-        '',
-        '`default_nettype wire',
-        '',
-    ])
+    lines.extend(['endmodule', ''])
+    lines.extend(emit_hero_module(params, n_hero, hero_base, hcb))
+    lines.extend(['`default_nettype wire', ''])
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, 'w') as f:
         f.write('\n'.join(lines))
+
+
+def emit_hero_module(params, n_hero, hero_base, hcb):
+    # Per-keyframe hero slot: {start block, end block} of kf_tick[14:g] for the current keyframe;
+    # start 127 = no hero, end 127 = until the keyframe boundary (video_core clears hero_on there).
+    lines = [
+        '// Hero inserts: switch blocks of the current keyframe (127 = none).',
+        'module video_hero (',
+        '    input  wire [8:0]  kf,',
+        '    input  wire [15:0] tick,',
+        '    input  wire        on,',
+        '    output wire        match,',
+        '    output wire [8:0]  hero_kf',
+        ');',
+    ]
+    if not n_hero:
+        lines += [
+            '    assign match   = 1\'b0;',
+            '    assign hero_kf = 9\'d0;',
+            '    wire _unused = &{kf, tick, on, 1\'b0};',
+            'endmodule',
+            '',
+        ]
+        return lines
+    hs = params['heroes']
+    g = int(hs['g_bits'])
+    if g != 8:
+        raise ValueError('video_hero assumes 256-tick blocks')
+    lines += [
+        '    reg [13:0] t;',
+        '',
+        '    always @(*) begin',
+        '        case (kf[7:0])',
+    ]
+    for k, sb, eb in sorted(hs['kf_slots']):
+        if not (0 <= sb < eb <= HERO_NONE_BLK) or sb >= HERO_NONE_BLK:
+            raise ValueError('bad hero slot %r' % ([k, sb, eb],))
+        lines.append('            8\'d%d: t = {7\'d%d, 7\'d%d};' % (k, sb, eb))
+    lines += [
+        '            default: t = {7\'d%d, 7\'d%d};' % (HERO_NONE_BLK, HERO_NONE_BLK),
+        '        endcase',
+        '    end',
+        '',
+        '    assign match   = (tick[14:8] == (on ? t[6:0] : t[13:7]));',
+        '    assign hero_kf = {1\'b1, kf[7:0]};',
+        '    wire _unused = &{kf[8], tick[15], tick[7:0], 1\'b0};',
+        'endmodule',
+        '',
+    ]
+    return lines
 
 
 def emit_strategy3b_verilog(out_path, kf_bands, params):
@@ -466,8 +615,12 @@ def render_vga_frame_from_params(params, kf_idx):
     y_off = params['vga_y_off']
     disp_w = params['vga_disp_w']
     disp_h = params['vga_disp_h']
-    kf_idx = max(0, min(params['keyframes'] - 1, kf_idx))
-    rows_lo = params['coarse_rows'][kf_idx]
+    slots = hero_slot_map(params)
+    if kf_idx >= 256 and (kf_idx - 256) in slots:
+        rows_lo = params['heroes']['coarse_rows'][slots[kf_idx - 256][0]]
+    else:
+        kf_idx = max(0, min(params['keyframes'] - 1, kf_idx))
+        rows_lo = params['coarse_rows'][kf_idx]
     rows_hi = scale2x_frame_int(rows_lo, w_lo, h_lo)
 
     frame = []
@@ -508,6 +661,10 @@ def parse_args(argv):
                    help='Keyframe selection mode for Strategy 5')
     p.add_argument('--bands', type=int, default=8,
                    help='Number of horizontal bands for Strategy 3b')
+    p.add_argument('--heroes', default='',
+                   help='Hero insert JSON from tools/select_heroes.py (coarse_rows, switch_ticks, g_bits)')
+    p.add_argument('--rom-encoding', choices=['direct', 'bank_hdelta'], default='direct',
+                   help='Picture ROM: direct case or frame-banked horizontal delta (Strategy 5)')
     return p.parse_args(argv)
 
 
@@ -558,7 +715,24 @@ def main(argv=None):
         'vga_disp_w': disp_w,
         'vga_disp_h': disp_h,
         'source_frames': n_src,
+        'rom_encoding': args.rom_encoding,
     }
+    if args.heroes:
+        with open(args.heroes) as f:
+            hj = json.load(f)
+        params['heroes'] = {
+            'source': os.path.basename(args.heroes),
+            'windows_moments': hj['heroes'],
+            'source_frame_windows': hj['source_frames'],
+            'switch_ticks': hj['switch_ticks'],
+            'kf_slots': hj['kf_slots'],
+            'g_bits': hj['g_bits'],
+            'margin_ticks': hj['margin_ticks'],
+            'accuracy_moments': hj['stats'],
+            'accuracy_moments_base': hj['base'],
+            'coarse_rows': hj['coarse_rows'],
+        }
+        params['heroes']['rom_base'] = hero_layout(params)[1]
 
     if args.strategy == '5':
         kf_lo, _, metrics = build_strategy5_keyframes(
