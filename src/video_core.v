@@ -2,17 +2,24 @@
  * Copyright (c) 2026 cider
  * SPDX-License-Identifier: Apache-2.0
  *
- * Strategy 5 racing-the-beam video engine:
- * - Derives keyframe index directly from the 12 kHz song clock enable.
- * - Reads one coarse row at a time from video_rom into registered row buffers
- *   (row_cur, row_nb), keeping ROM timing isolated to a single clock period.
- * - Applies symmetric 4-neighbor Scale2x/EPX corner rounding and scales to
- *   640x480 VGA with optional centered black borders.
+ * Strategy 5 racing-the-beam video engine with a per-frame duration schedule:
+ * - The generated video_rom.v carries a video_sched table, one duration per
+ *   frame in 1/30 s units (400 song ticks per unit), plus a 16x12 row ROM.
+ * - kf_tick counts 0..399 within a unit, unit_tick counts elapsed units in
+ *   the current frame, so short 1/30 s frames and long holds are both exact.
+ * - Tear-free keyframe latching once per VGA frame during vertical blank,
+ *   pause freezes both counters.
+ * - Reads one coarse row at a time into registered row buffers and applies
+ *   symmetric 4-neighbour Scale2x/EPX corner rounding.
  */
 
 `default_nettype none
 
-module video_core (
+module video_core #(
+    // 1 = gate the ROM address with vsync_in (af18bc2). rom_data is never
+    // sampled during vsync, so this only turns the address into internal nets.
+    parameter GATE_VSYNC = 1
+) (
     input  wire       clk,
     input  wire       rst_n,
     input  wire       song_en,
@@ -30,7 +37,6 @@ module video_core (
   // Parameters exported as constant wires by the generated video_rom.v
   wire [8:0]  n_kf_m1;
   wire [8:0]  kf_mask;
-  wire [15:0] ticks_per_kf_m1;
   wire [4:0]  w_lo_m1;
   wire [4:0]  h_lo_m1;
   wire [31:0] w_mask;
@@ -39,33 +45,42 @@ module video_core (
   wire [9:0]  x_end;
   wire [9:0]  y_off;
   wire [9:0]  y_end;
+  wire [9:0]  dur_m1;
 
   video_rom_cfg cfg_i (
-      .n_kf_m1        (n_kf_m1),
-      .kf_mask        (kf_mask),
-      .ticks_per_kf_m1(ticks_per_kf_m1),
-      .w_lo_m1        (w_lo_m1),
-      .h_lo_m1        (h_lo_m1),
-      .w_mask         (w_mask),
-      .scale_m1       (scale_m1),
-      .x_off          (x_off),
-      .x_end          (x_end),
-      .y_off          (y_off),
-      .y_end          (y_end)
+      .n_kf_m1  (n_kf_m1),
+      .kf_mask  (kf_mask),
+      .w_lo_m1  (w_lo_m1),
+      .h_lo_m1  (h_lo_m1),
+      .w_mask   (w_mask),
+      .scale_m1 (scale_m1),
+      .x_off    (x_off),
+      .x_end    (x_end),
+      .y_off    (y_off),
+      .y_end    (y_end)
   );
 
-  // Song-locked video time base (freezes whenever song_en is gated by pause)
-  reg [15:0] kf_tick;
+  // Song-locked video time base (freezes whenever song_en is gated by pause).
+  // A frame lasts (dur_m1 + 1) * 400 song ticks.
+  reg [8:0]  kf_tick;   // 0..399 ticks inside a 1/30 s unit
+  reg [9:0]  unit_tick; // 0..dur_m1 units inside the current frame
   reg [8:0]  kf_song;
+
+  video_sched sched_i (
+      .kf    (kf_song),
+      .dur_m1(dur_m1)
+  );
 
   // Tear-free keyframe index latched once per VGA frame during vertical blank
   reg [8:0]  rom_kf;
   reg [4:0]  rom_y;
   wire [31:0] rom_data;
 
+  wire rom_gate = GATE_VSYNC ? vsync_in : 1'b1;
+
   video_rom rom_i (
-      .kf (rom_kf),
-      .y  (rom_y),
+      .kf (rom_kf & {9{rom_gate}}),
+      .y  (rom_y & {5{rom_gate}}),
       .row(rom_data)
   );
 
@@ -103,7 +118,8 @@ module video_core (
 
   always @(posedge clk) begin
     if (!rst_n) begin
-      kf_tick   <= 16'd0;
+      kf_tick   <= 9'd0;
+      unit_tick <= 10'd0;
       kf_song   <= 9'd0;
       rom_kf    <= 9'd0;
       rom_y     <= 5'd0;
@@ -117,18 +133,24 @@ module video_core (
       hsync_out <= 1'b1;
       vsync_out <= 1'b1;
     end else begin
-      // 1. Song-locked keyframe progression
+      // 1. Song-locked keyframe progression, one scheduled duration per frame
       if (song_wrap) begin
-        kf_tick <= 16'd0;
-        kf_song <= 9'd0;
+        kf_tick   <= 9'd0;
+        unit_tick <= 10'd0;
+        kf_song   <= 9'd0;
       end else if (song_en) begin
-        if (kf_tick == ticks_per_kf_m1) begin
-          kf_tick <= 16'd0;
-          if (kf_song < n_kf_m1) begin
-            kf_song <= (kf_song + 9'd1) & kf_mask;
+        if (kf_tick == 9'd399) begin
+          kf_tick <= 9'd0;
+          if (unit_tick == dur_m1) begin
+            unit_tick <= 10'd0;
+            if (kf_song < n_kf_m1) begin
+              kf_song <= (kf_song + 9'd1) & kf_mask;
+            end
+          end else begin
+            unit_tick <= unit_tick + 10'd1;
           end
         end else begin
-          kf_tick <= kf_tick + 16'd1;
+          kf_tick <= kf_tick + 9'd1;
         end
       end
 

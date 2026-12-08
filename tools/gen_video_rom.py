@@ -305,6 +305,32 @@ def evaluate_strategy3b(raw, n_src, w_hi, h_hi, n_kf, n_bands):
     }
 
 
+def duration_units_for_params(params):
+    """Per-frame duration in 1/30 s units (400 song ticks), length keyframes."""
+    d = params.get('durations_units')
+    if d:
+        if len(d) != params['keyframes']:
+            raise ValueError('duration table length does not match keyframes')
+        return list(int(x) for x in d)
+    # Legacy call without a schedule: spread 6,572 units over the keyframes.
+    n = params['keyframes']
+    total = int(round(SONG_DURATION_S * 30.0))
+    edges = [(k * total) // n for k in range(n + 1)]
+    return [max(1, edges[k + 1] - edges[k]) for k in range(n)]
+
+
+def kf_index_for_ticks(params, song_ticks):
+    """Frame index shown after song_ticks 12 kHz ticks (unit schedule)."""
+    d = duration_units_for_params(params)
+    t = max(0, int(song_ticks))
+    acc = 0
+    for k, u in enumerate(d):
+        acc += u * 400
+        if t < acc:
+            return k
+    return len(d) - 1
+
+
 def emit_strategy5_verilog(out_path, kf_lo, params):
     w_lo = params['coarse_width']
     h_lo = params['coarse_height']
@@ -312,6 +338,9 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
     kfb = max(1, (n_kf - 1).bit_length())
     yb = max(1, (h_lo - 1).bit_length())
     ab = kfb + yb
+    durs = duration_units_for_params(params)
+    durb = 10  # fixed width: durations 1..1024 units of 1/30 s (max 34.1 s)
+    sched = params.get('schedule', '')
 
     lines = [
         '/*',
@@ -320,9 +349,8 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         ' * Effective resolution: %dx%d (coarse %dx%d), %d keyframes (%.3f fps).' % (
             params['eff_width'], params['eff_height'], w_lo, h_lo, n_kf, params['fps']
         ),
-        ' * Full 219.07s time-averaged accuracy: %.2f%% | Static KF accuracy: %.2f%%.' % (
-            params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
-        ),
+        ' * Scheduled cuts: per-frame duration table in 1/30 s units (%d-bit), '
+        '400 song ticks per unit.%s' % (durb, (' Schedule: ' + sched) if sched else ''),
         ' * SPDX-License-Identifier: Apache-2.0',
         ' */',
         '',
@@ -331,7 +359,6 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         'module video_rom_cfg (',
         '    output wire [8:0]  n_kf_m1,',
         '    output wire [8:0]  kf_mask,',
-        '    output wire [15:0] ticks_per_kf_m1,',
         '    output wire [4:0]  w_lo_m1,',
         '    output wire [4:0]  h_lo_m1,',
         '    output wire [31:0] w_mask,',
@@ -343,7 +370,6 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         ');',
         '    assign n_kf_m1         = 9\'d%d;' % (n_kf - 1),
         '    assign kf_mask         = 9\'h%03x;' % ((1 << kfb) - 1),
-        '    assign ticks_per_kf_m1 = 16\'d%d;' % (params['ticks_per_kf'] - 1),
         '    assign w_lo_m1         = 5\'d%d;' % (w_lo - 1),
         '    assign h_lo_m1         = 5\'d%d;' % (h_lo - 1),
         '    assign w_mask          = 32\'h%08x;' % ((1 << w_lo) - 1),
@@ -352,6 +378,29 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         '    assign x_end           = 10\'d%d;' % (params['vga_x_off'] + params['vga_disp_w']),
         '    assign y_off           = 10\'d%d;' % params['vga_y_off'],
         '    assign y_end           = 10\'d%d;' % (params['vga_y_off'] + params['vga_disp_h']),
+        'endmodule',
+        '',
+        '// One duration per frame, in 1/30 s units.  400 song ticks per unit.',
+        'module video_sched (',
+        '    input  wire [8:0]       kf,',
+        '    output wire [%d:0] dur_m1' % (durb - 1),
+        ');',
+        '    reg [%d:0] d;' % (durb - 1),
+        '',
+        '    always @(*) begin',
+        '        case (kf)',
+    ]
+    for k, u in enumerate(durs):
+        lines.append('            9\'d%d: d = %d\'d%d;' % (k, durb, u - 1))
+    lines.extend([
+        '            default: d = %d\'bx;' % durb,
+        '        endcase',
+        '    end',
+        '    assign dur_m1 = d;',
+    ])
+    if kfb < 9:
+        lines.append('    wire _unused_sched = &{kf[8:%d], 1\'b0};' % kfb)
+    lines.extend([
         'endmodule',
         '',
         'module video_rom (',
@@ -364,7 +413,7 @@ def emit_strategy5_verilog(out_path, kf_lo, params):
         '',
         '    always @(*) begin',
         '        case (addr)',
-    ]
+    ])
 
     for k in range(n_kf):
         g_lo = kf_lo[k]
@@ -508,7 +557,40 @@ def parse_args(argv):
                    help='Keyframe selection mode for Strategy 5')
     p.add_argument('--bands', type=int, default=8,
                    help='Number of horizontal bands for Strategy 3b')
+    p.add_argument('--schedule', default='',
+                   help='JSON with coarse_rows and per-frame durations (cut-timed mode)')
     return p.parse_args(argv)
+
+
+def load_schedule(path, w_hi, h_hi):
+    with open(path, 'r') as f:
+        sch = json.load(f)
+    rows = sch['coarse_rows']
+    n_kf = len(rows)
+    if n_kf > 512:
+        raise ValueError('keyframes must be <= 512 for 9-bit index')
+    if sch.get('durations_units'):
+        durs = [int(x) for x in sch['durations_units']]
+    elif sch.get('durations_moments'):
+        durs = [int(x) for x in sch['durations_moments']]
+    elif sch.get('durations_ticks'):
+        durs = []
+        for t in sch['durations_ticks']:
+            if int(t) % 400:
+                raise ValueError('scheduled durations must be multiples of 400 ticks')
+            durs.append(int(t) // 400)
+    elif sch.get('boundaries'):
+        b = [int(x) for x in sch['boundaries']]
+        durs = [b[i + 1] - b[i] for i in range(len(b) - 1)]
+    else:
+        raise ValueError('schedule needs durations or boundaries')
+    if len(durs) != n_kf:
+        raise ValueError('schedule duration count does not match frames')
+    if sum(durs) != 6572:
+        raise ValueError('schedule must cover exactly 6572 moments (got %d)' % sum(durs))
+    if max(durs) > 1024:
+        raise ValueError('duration %d exceeds 10-bit unit range' % max(durs))
+    return sch, rows, durs
 
 
 def main(argv=None):
@@ -521,28 +603,35 @@ def main(argv=None):
     if (w_hi % 2) != 0 or (h_hi % 2) != 0:
         raise ValueError('effective resolution must be even')
 
-    raw, n_src = load_source_frames(args.input)
-
-    if args.keyframes > 0:
-        n_kf = args.keyframes
-    elif args.fps > 0.0:
-        n_kf = max(16, int(round(args.fps * SONG_DURATION_S)))
-    else:
-        base_kf = BASE_KEYFRAMES_BY_RES.get((w_hi, h_hi), 272)
-        n_kf = max(16, int(round(base_kf * args.size / 100.0)))
-
-    if n_kf > 512:
-        raise ValueError('keyframes must be <= 512 for 9-bit index')
-
     scale, x_off, y_off, disp_w, disp_h = compute_vga_geometry(w_hi, h_hi)
     total_song_ticks = int(round(SONG_DURATION_S * SONG_TICK_HZ))
-    ticks_per_kf = max(1, int(round(total_song_ticks / float(n_kf))))
-    fps = n_kf / SONG_DURATION_S
+
+    if args.schedule:
+        sch, kf_lo, durs = load_schedule(args.schedule, w_hi, h_hi)
+        n_kf = len(kf_lo)
+        n_src = int(sch.get('source_frames', 6562))
+        ticks_per_kf = total_song_ticks // n_kf
+        fps = n_kf / SONG_DURATION_S
+    else:
+        raw, n_src = load_source_frames(args.input)
+        if args.keyframes > 0:
+            n_kf = args.keyframes
+        elif args.fps > 0.0:
+            n_kf = max(16, int(round(args.fps * SONG_DURATION_S)))
+        else:
+            base_kf = BASE_KEYFRAMES_BY_RES.get((w_hi, h_hi), 272)
+            n_kf = max(16, int(round(base_kf * args.size / 100.0)))
+        if n_kf > 512:
+            raise ValueError('keyframes must be <= 512 for 9-bit index')
+        ticks_per_kf = max(1, int(round(total_song_ticks / float(n_kf))))
+        fps = n_kf / SONG_DURATION_S
+        durs = duration_units_for_params({'keyframes': n_kf})
 
     params = {
         'strategy': args.strategy,
         'size_knob': args.size,
         'select_mode': args.select,
+        'schedule': os.path.basename(args.schedule) if args.schedule else '',
         'eff_width': w_hi,
         'eff_height': h_hi,
         'coarse_width': w_hi // 2,
@@ -552,6 +641,9 @@ def main(argv=None):
         'song_duration_s': SONG_DURATION_S,
         'song_tick_hz': SONG_TICK_HZ,
         'ticks_per_kf': ticks_per_kf,
+        'duration_unit_ticks': 400,
+        'duration_bits': 10,
+        'durations_units': list(durs),
         'vga_scale': scale,
         'vga_x_off': x_off,
         'vga_y_off': y_off,
@@ -560,36 +652,37 @@ def main(argv=None):
         'source_frames': n_src,
     }
 
-    if args.strategy == '5':
+    if args.strategy != '5':
+        raise ValueError('--schedule currently supports strategy 5 only')
+
+    if args.schedule:
+        st = sch.get('stats', {})
+        metrics = {
+            'time_avg_accuracy_pct': float(st.get('mean', 0.0)),
+            'static_kf_accuracy_pct': float(st.get('mean', 0.0)),
+            'worst_moment_pct': float(st.get('worst', 0.0)),
+        }
+        params.update(metrics)
+    else:
         kf_lo, _, metrics = build_strategy5_keyframes(
             raw, n_src, w_hi, h_hi, n_kf, args.select
         )
         params.update(metrics)
-        emit_strategy5_verilog(args.out_verilog, kf_lo, params)
-        # Store compact coarse rows in JSON for exact reference frame rendering
-        params_json = dict(params)
-        params_json['coarse_rows'] = kf_lo
-    else:
-        params['bands'] = args.bands
-        kf_bands, metrics = evaluate_strategy3b(
-            raw, n_src, w_hi, h_hi, n_kf, args.bands
-        )
-        params.update(metrics)
-        emit_strategy3b_verilog(args.out_verilog, kf_bands, params)
-        params_json = dict(params)
+
+    emit_strategy5_verilog(args.out_verilog, kf_lo, params)
+    params_json = dict(params)
+    params_json['coarse_rows'] = kf_lo
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out_json)), exist_ok=True)
     with open(args.out_json, 'w') as f:
         json.dump(params_json, f, indent=2)
 
-    print('Strategy %s | %dx%d eff (%dx%d coarse) | %d kf (%.3f fps) | SIZE=%d' % (
-        params['strategy'], w_hi, h_hi, w_hi // 2, h_hi // 2, n_kf, fps, args.size
+    print('Strategy %s | %dx%d eff (%dx%d coarse) | %d kf (%.3f fps)%s' % (
+        params['strategy'], w_hi, h_hi, w_hi // 2, h_hi // 2, n_kf, fps,
+        (' | schedule ' + params['schedule']) if args.schedule else ''
     ))
-    print('VGA %dx%d scale=%dx offset=(%d,%d) | ticks_per_kf=%d' % (
-        disp_w, disp_h, scale, x_off, y_off, ticks_per_kf
-    ))
-    print('Time-averaged accuracy (219.07s): %.3f%% | Static KF accuracy: %.3f%%' % (
-        params['time_avg_accuracy_pct'], params['static_kf_accuracy_pct']
+    print('VGA %dx%d scale=%dx offset=(%d,%d) | duration table %d x %d bits (400 ticks/unit)' % (
+        disp_w, disp_h, scale, x_off, y_off, n_kf, params['duration_bits']
     ))
     return 0
 
