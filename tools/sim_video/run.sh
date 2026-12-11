@@ -39,7 +39,8 @@ VIDEO_CMD="$FFMPEG -y -loglevel error -f rawvideo -pix_fmt rgb24 -s 640x480 -fra
     --wav "$OUT_DIR/bad_apple_audio.wav" \
     --dump-frame "14:$OUT_DIR/check_014s.rgb" \
     --dump-frame "60:$OUT_DIR/check_060s.rgb" \
-    --dump-frame "121:$OUT_DIR/check_121s.rgb"
+    --dump-frame "121:$OUT_DIR/check_121s.rgb" \
+    --dump-frame "218:$OUT_DIR/check_218s.rgb"
 
 echo "=== 3. Mux H.264 video + AAC audio into MP4 ==="
 "$FFMPEG" -y -loglevel error \
@@ -66,11 +67,12 @@ echo "=== 5. Create 24-frame contact sheet PNG (6x4 grid) ==="
     -frames:v 1 \
     "$OUT_DIR/contact_sheet.png"
 
-echo "=== 6. Verify 3 sampled frames pixel-exact and check A/V lengths ==="
+echo "=== 6. Verify 4 sampled frames pixel-exact and check A/V lengths ==="
 python3 tools/sim_video/verify.py \
     --check-frame "14:$OUT_DIR/check_014s.rgb" \
     --check-frame "60:$OUT_DIR/check_060s.rgb" \
     --check-frame "121:$OUT_DIR/check_121s.rgb" \
+    --check-frame "218:$OUT_DIR/check_218s.rgb" \
     --media "$OUT_DIR/bad_apple_sim.mp4" \
     --wav "$OUT_DIR/bad_apple_audio.wav" \
     --preview "$OUT_DIR/preview_10s.mp4"

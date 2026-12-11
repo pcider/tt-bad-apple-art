@@ -45,7 +45,13 @@ def main():
         ('frame_029s', 348000),
         ('frame_060s', 720000),
         ('frame_121s', 1452000),
+        ('frame_218s', 2615000),
     ]
+
+    # the last case must land on the last keyframe, so the whole ROM is in use
+    last_kf = cases[-1][1] // ticks_per_kf
+    if last_kf != n_kf - 1:
+        raise ValueError('last case is keyframe %d, expected %d of %d' % (last_kf, n_kf - 1, n_kf))
 
     total_mismatches = 0
     total_pixels = 0

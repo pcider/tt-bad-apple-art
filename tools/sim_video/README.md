@@ -27,7 +27,7 @@ This builds the simulator, plays the full 220 s (219 s of song plus 1 s), and wr
 | `contact_sheet.png` | 24 evenly spaced frames |
 | `bad_apple_audio.wav` | The audio pin, 48 kHz 16-bit mono |
 
-It then checks three frames pixel for pixel against the Python reference (`tools/gen_video_rom.py`), compares audio and video lengths, and runs a pause test. The full run is about 5.5 billion clock cycles and takes around 12 minutes on an Apple Silicon Mac (about 7.8 million cycles per second, a third of real time).
+It then checks four frames pixel for pixel (14, 60, 121 and 218 s; 218 s is the last of the 175 keyframes) against the Python reference (`tools/gen_video_rom.py`), compares audio and video lengths, and runs a pause test. The full run is about 5.5 billion clock cycles and takes around 12 minutes on an Apple Silicon Mac (about 7.8 million cycles per second, a third of real time).
 
 ## Running the simulator directly
 

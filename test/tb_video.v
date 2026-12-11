@@ -3,7 +3,8 @@
 
 // Fast video verification testbench:
 // Uses SONG_DIV_MAX=0 (1 clock = 1 song tick at 12 kHz) to advance quickly
-// through the 219 s song time base to four iconic moments, asserts pause
+// through the 219 s song time base to four iconic moments and the last
+// keyframe (kf 174 of 175, which a 131-keyframe ROM does not have), asserts pause
 // (ui_in[0]=1) to freeze song + video, waits for vertical blanking so the
 // frame latches tear-free, and dumps each 640x480 active frame from uo_out
 // to raw binary files in test/out/ for PNG conversion and pixel-exact
@@ -101,7 +102,8 @@ module tb_video;
     repeat (10) @(posedge clk);
     rst_n = 1'b1;
 
-    // Capture 4 iconic song times: 14s (168k ticks), 29s (348k), 60s (720k), 121s (1452k)
+    // Capture 4 iconic song times: 14s (168k ticks), 29s (348k), 60s (720k), 121s (1452k),
+    // then 218s (2615k), inside the last keyframe
     advance_song_ticks(168000);
     capture_frame("test/out/frame_014s.raw");
 
@@ -113,6 +115,9 @@ module tb_video;
 
     advance_song_ticks(1452000);
     capture_frame("test/out/frame_121s.raw");
+
+    advance_song_ticks(2615000);
+    capture_frame("test/out/frame_218s.raw");
 
     $display("TB_VIDEO: rgb_err=%0d", rgb_err);
     if (rgb_err == 0)
