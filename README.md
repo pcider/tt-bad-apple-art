@@ -42,12 +42,13 @@ iverilog -g2005 -o /tmp/loop.vvp test/song_loop_tb.v src/player.v src/song_rom.v
 
 ## Submission
 
-The layout is submitted as a custom GDS: `gds/`, `lef/` and `gl/` are the final GDS, LEF and powered netlist of the local build `ls64p-k175-noguard` (precheck 13/13, 0 DRC, LVS and antenna errors), and `.github/workflows/gds.yaml` packages them with `tt-gds-action/custom_gds` instead of running the flow again, so the chip is exactly the layout that was checked.
+The layout is submitted as a custom GDS: `gds/` is the final GDS of the local build `ls64p-k175-noguard` (precheck 13/13, 0 DRC, LVS and antenna errors) plus floating Metal4 art drawn after routing, `lef/` and `gl/` are that build's LEF and powered netlist, and `.github/workflows/gds.yaml` packages them with `tt-gds-action/custom_gds` instead of running the flow again. The art GDS passes precheck 13/13 and LVS extracted from the GDS; see the datasheet for the art.
 
 | Shuttle | Commit | Design |
 |---|---|---|
 | TTGF26F (project 7467) | tag [`ttgf26f`](../../tree/ttgf26f) | 131 keyframes, plus 575 Bad Apple frames drawn in Metal4 after routing and an art viewer for them |
 | TTGF26G | `main` | 175 keyframes, no art |
+| TTGF26G, art variant | branch `ttgf26g-175-art` (this branch) | 175 keyframes, plus the same Metal4 film strips around the denser routing: 461 of 575 frames have some art, 30 keep at least 90% |
 
 ## Experiments
 

@@ -87,13 +87,25 @@ Ideas that did not pay off: picking octaves by tapping divider bits (a1k0n's tri
 
 For an add-on synth the player also exports `note_start` (one-tick strobe, with `ce`, when a note or rest starts) and `note_div` (the divider of the sounding note; period `note_div + 1` ticks, 0 = rest). The top level leaves both unconnected, so they cost nothing.
 
+## Silicon art in Metal4
+
+The layout carries Bad Apple!! film strips drawn in Metal4 after place and route: the same 575 frame slots as the TTGF26F chip (25 x 23 strips of 32x24 pixels at a 0.40 um pitch). The art pixels are floating metal placed only where they keep the GF180 spacing (0.30 um) from every routed Metal4 wire, via and power stripe, so routing and timing are untouched; the chip's own vertical Metal4 wiring shows through the art.
+
+With 175 keyframes the routing already covers 29.9% of the tile in Metal4 (20.1% at 131 keyframes), so less art fits than on TTGF26F: 13,287 um2 of art (11.8% of the tile, against 24,950 um2 and 22.1%). Of the 575 frames, 461 have some art, 115 keep at least half of their pixels, 30 keep at least 90% and 13 are whole (TTGF26F: 537, 299, 131 and 81). Most of the surviving art is in the top and bottom bands of the tile; the dense middle is mostly wire.
+
+![The tile's Metal4 read back from the GDS: the chip's own Metal4 wiring and power stripes in grey, the floating art in gold](art_tile.png)
+
+![The 575 art frames in film order, exactly as they are in the GDS: the dark slots are where the art keeps clear of the chip's wires](art_flipbook.gif)
+
+Both pictures are read back out of the submitted GDS, not drawn from the video. To regenerate them, run `python3 tools/art_viewer.py` (Python 3 standard library only; the frame positions come from `docs/art_frames.json`). The PDF datasheet shows only the first frame of the flipbook.
+
 ## Layout and submission
 
-The project is submitted as a custom GDS: `gds/`, `lef/` and `gl/` are the final GDS, LEF and powered netlist of the local build `ls64p-k175-noguard`, unchanged, and `.github/workflows/gds.yaml` packages them with `tt-gds-action/custom_gds` instead of running place and route again. This revision has no Metal4 art; the layout is exactly what the flow produced.
+The project is submitted as a custom GDS: `gds/` is the final GDS of the local build `ls64p-k175-noguard` plus the floating Metal4 art, `lef/` and `gl/` are the same build's LEF and powered netlist, unchanged, and `.github/workflows/gds.yaml` packages them with `tt-gds-action/custom_gds`.
 
-Checked before submission: Tiny Tapeout precheck 13/13 on this GDS (including the full KLayout GF180 DRC), and the flow's own checks on the same build: 0 routing DRC, Magic DRC, LVS and antenna errors.
+Checked before submission: Tiny Tapeout precheck 13/13 on this GDS (including the full KLayout GF180 DRC), and LVS extracted from this GDS (not the DEF) against the powered netlist: circuits match uniquely. Every other layer is unchanged from the build, and no art lies within 0.30 um of the chip's own Metal4.
 
-The TTGF26F chip (Tiny Tapeout project 7467) is tag `ttgf26f`: 131 keyframes plus 575 small Bad Apple!! frames drawn in floating Metal4 after place and route, with an art viewer that reads them back out of the GDS.
+The TTGF26F chip (Tiny Tapeout project 7467) is tag `ttgf26f`: 131 keyframes plus 575 Metal4 art frames, drawn with the same tool.
 
 ## Credits
 
