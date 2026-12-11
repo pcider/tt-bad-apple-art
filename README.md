@@ -2,7 +2,7 @@
 
 # Bad Apple!! song + video in gates
 
-A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple!!* melody and shows the shadow-art video on a VGA monitor, with both stored entirely in standard-cell logic: no flash, no RAM, nothing external but a monitor and a speaker.
+A Tiny Tapeout chip (GF180, 1x2 tile, top module `tt_um_pcider_bad_apple_vga`) that plays the *Bad Apple!!* melody and a synchronized silhouette version of the shadow-art video on a VGA monitor for 219 seconds, with both stored entirely in standard-cell logic: no flash, no RAM, nothing external but a monitor and a speaker.
 
 - [Datasheet: how it works, pinout, how to test](docs/info.md)
 - Try it in the browser: [VGA Playground](https://vga-playground.com/?repo=https://github.com/pcider/tt-bad-apple-art)
@@ -10,14 +10,14 @@ A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple
 ## How it works
 
 - **Song:** shadow1229's TT03 Bad Apple player, rewritten lean: the same 12 kHz bitstream, checked tick for tick against the original Verilog, from 33 flip-flops instead of 175 (about 9,600 um2 of cells instead of 22,900). The melody is 153 phrase ids pointing at 22 phrases of up to 8 notes, played as a 1-bit square wave on `uio[7]` (inverted copy on `uio[6]`). `src/song_rom.v` is generated from the TT03 tables by `tools/gen_song_rom.py`.
-- **Video:** 175 keyframes of 32x24 (stored at 16x12 and smoothed with Scale2x), one new picture every 1.25 seconds, spread evenly over the whole song. The frames are a Boolean function of frame number and position, synthesised straight into gates, and drawn while racing the VGA beam at 640x480, 60 Hz, on a Tiny VGA PMOD (`uo[7:0]`).
+- **Video:** 175 keyframes of 32x24 (stored at 16x12 and smoothed with Scale2x), one new picture every 1.25 seconds, spread evenly over the whole song. Each keyframe is held until the next; there is no interpolation. The frames are a Boolean function of keyframe number and row, synthesised straight into gates, and drawn while racing the VGA beam at 640x480, 60 Hz, on a Tiny VGA PMOD (`uo[7:0]`).
 - **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the frame counter steps every 15,022 song ticks, so picture and music stay locked. `ui[0]` pauses both.
 
 ## How to test
 
 1. Tiny VGA PMOD on the output header, TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) on the bidirectional header.
-2. Set the demo board clock to 25.175 MHz, `ui[0] = 0`, and release `rst_n`.
-3. Video and song start together; `ui[0] = 1` pauses, `rst_n` restarts.
+2. On the demo board, select `tt_um_pcider_bad_apple_vga`, set the clock to 25.175 MHz, `ui[0] = 0`, and release `rst_n`. The datasheet has the MicroPython steps.
+3. Video and song start together; `ui[0] = 1` pauses, a `rst_n` pulse restarts. After 219 s the last picture holds until the song loops (see the datasheet).
 
 Simulation:
 
@@ -57,6 +57,8 @@ Every other design tried on the way here is kept on its own branch: more keyfram
 
 The song player is a port of [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple), originally written by **shadow1229** for Tiny Tapeout TT03. The original design and its Verilog sources are licensed under the **Apache License 2.0**; the ported sources in `src/` retain that licence. See the repository's [LICENSE](LICENSE) file for the full Apache-2.0 text.
 
-Source frames come from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player). Prior art for video in gates: [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple). *Bad Apple!!* shadow-art PV by Anira; song by Alstroemeria Records feat. nomico, from the original by ZUN / Team Shanghai Alice.
+Source frames come from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player). Prior art for video in gates: [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple).
+
+*Bad Apple!!* is a song by ZUN (Team Shanghai Alice) from the Touhou Project, arranged by Alstroemeria Records (feat. nomico); the shadow-art video is by Anira. This project plays a simplified melody and low-resolution frames derived from these original works. It does not claim them, and all rights remain with their owners.
 
 Learn more about Tiny Tapeout at https://tinytapeout.com.
