@@ -1,0 +1,55 @@
+name: farm-pilot
+# Route two already-known frames on hosted runners: speed, and is the result identical to the local run?
+on:
+  push:
+    branches: [frame-farm]
+permissions:
+  contents: read
+concurrency:
+  group: farm-pilot
+  cancel-in-progress: true
+jobs:
+  route:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        frame: [1686, 1000]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      IMG: ghcr.io/librelane/librelane:3.0.14
+    steps:
+      - uses: actions/checkout@v6
+      - name: machine
+        run: nproc; lscpu | grep 'Model name'; free -g | sed -n 2p; df -h / /mnt 2>/dev/null || df -h /
+      - name: pull image
+        run: |
+          s=$(date +%s); docker pull -q $IMG; echo "PULL_S $(( $(date +%s) - s ))" | tee -a stats.txt
+          docker image inspect -f '{{.Architecture}}' $IMG | tee -a stats.txt; df -h / | tail -1
+      - name: route
+        run: |
+          mkdir -p out; s=$(date +%s)
+          docker run --rm -v "$PWD:/w" -v "$PWD/pdk:/pdk:ro" -e OUT=/w/out -e THREADS=$(nproc) -e POS=/w/pos/f${{ matrix.frame }}.pos \
+            $IMG openroad -exit -no_splash /w/route/scratch.tcl > out/log 2>&1 || echo "EXIT $?" | tee -a stats.txt
+          echo "ROUTE_S $(( $(date +%s) - s ))" | tee -a stats.txt
+      - name: result
+        if: always()
+        run: |
+          { echo "### frame ${{ matrix.frame }} on ${{ matrix.os }}"; echo '```'; cat stats.txt
+            grep -E '^TT|^LEFT|^WS|^ANT|SCRATCH_DONE' out/log
+            echo "violations $(grep 'Completing 100% with' out/log | awk '{print $4}' | tr '\n' ' ')"
+            grep -E 'Total wire length =|Total number of vias' out/log | tail -2
+            sha256sum out/routed.def; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          sudo chown -R "$USER" out; mv stats.txt out/
+          grep -q SCRATCH_DONE out/log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: route-f${{ matrix.frame }}-${{ matrix.os }}
+          path: |
+            out/log
+            out/stats.txt
+            out/routed.def
+            out/main.drc
+          retention-days: 3
