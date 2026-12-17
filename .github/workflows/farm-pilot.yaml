@@ -1,8 +1,7 @@
 name: farm-pilot
 # Route two already-known frames on hosted runners: speed, and is the result identical to the local run?
 on:
-  push:
-    branches: [frame-farm]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
