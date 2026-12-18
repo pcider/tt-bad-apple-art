@@ -4,7 +4,7 @@ set -e; cd "$(dirname "$0")/.."; B=job_bundle; rm -rf $B; P=$(readlink -f ../../
 rs() { rsync -a --exclude __pycache__ "$@"; }
 R=$B/pdk/gf180mcuD/libs.ref/$L; mkdir -p $R/lib $B/pdk/gf180mcuD/libs.tech/klayout $B/pdk_deck/gf180mcuD/libs.tech/klayout/tech $B/builds/k175/runs/wokwi/final
 for d in lef techlef gds spice mag maglef verilog cdl; do rs $P/libs.ref/$L/$d $R/; done
-for c in tt_025C_3v30 ss_125C_3v00 ff_n40C_3v60; do cp $P/libs.ref/$L/lib/${L}__$c.lib $R/lib/; done
+cp $P/libs.ref/$L/lib/*.lib $R/lib/   # every corner: LibreLane checks all LIB paths of the PDK config
 for t in magic netgen openlane; do rs $P/libs.tech/$t $B/pdk/gf180mcuD/libs.tech/; done; rs --exclude lvs --exclude pymacros --exclude testing $P/libs.tech/klayout/ $B/pdk/gf180mcuD/libs.tech/klayout/
 rs --exclude testing ../../pdk/gf180mcuD/libs.tech/klayout/tech/drc $B/pdk_deck/gf180mcuD/libs.tech/klayout/tech/
 rs ../../builds/ls64p-k175-noguard/runs/wokwi/final/sdc $B/builds/k175/runs/wokwi/final/

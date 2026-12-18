@@ -22,7 +22,7 @@ py -c "import numpy, cv2, numba" 2> /dev/null || { PIP=$(ls /nix/store/*-python3
 # the annealer: compiled here with plain IEEE arithmetic (same placements on x86 and ARM)
 GCC=$(ls -d /nix/store/*-gcc-wrapper-* | head -1)/bin/gcc; SA=/tmp/sa2; $GCC -O2 -ffp-contract=off -o $SA $J/sa.c -lm || { say "SA_BUILD_FAIL"; exit 1; }
 export SV_MASKS=$IN/masks SV_BUILDS=$IN/builds SV_PDK=$IN/pdk/gf180mcuD SV_CANVAS=k175
-cd $W/v1/v2; rep() { awk -F, -v f=$1 'NR > 1 && $1 == f { print $2 }' $IN/masks/index.csv; }
+cd $W/v1/v2; rep() { local l; l=$(grep -m1 "^$1," $IN/masks/index.csv) || return 0; l=${l#*,}; echo "${l%%,*}"; }   # no awk in the image
 
 place() {  # place <frame> <lambda> <previous .sites or -> <out prefix>
   local s; s=$(printf %05d "$1"); [ -f place2/m/black_$s.f32 ] || py place2/maps.py "$1" > /dev/null || return 1
@@ -74,10 +74,10 @@ post() {  # post <frame> <run dir>: fill, LibreLane finish, Metal4 picture, sign
 prev=-; say "range $A-$Z start (threads $T, budget $((BUDGET / 60)) min, $(uname -m))"; : > $OUT/not_started.txt
 for f in $(seq $A $Z); do p=$(printf %05d $f); K=$OUT/f$p; O=route/runs/F$p
   [ -f $K/row.json ] || [ -f $K/same_as.txt ] || [ -f $K/FAILED ] && { [ -f $OUT/.work/sites_$p ] && prev=$OUT/.work/sites_$p; continue; }
-  r=$(rep $f); if [ "$r" != "$f" ] && [ $r -ge $A ]; then mkdir -p $K; echo $r > $K/same_as.txt; continue; fi
+  r=$(rep $f); if [ -n "$r" ] && [ "$r" != "$f" ] && [ "$r" -ge $A ]; then mkdir -p $K; echo $r > $K/same_as.txt; continue; fi
   [ $(( $(date +%s) - T0 )) -gt $BUDGET ] && { echo $f >> $OUT/not_started.txt; continue; }
   mkdir -p $O; s=$(date +%s); ok=0; tries=
-  for a in "12 $prev" "12 -" "5 -"; do set -- $a; [ "$a" = "12 -" ] && [ "$prev" = - ] && continue
+  n=0; for a in "12 $prev" "12 -" "5 -"; do n=$((n + 1)); set -- $a; [ $n = 2 ] && [ "$prev" = - ] && continue   # skip the duplicate cold try
     q0=$(date +%s); place $f $1 $2 $O/p$1 || { say "f$p place failed ($a)"; continue; }; q1=$(date +%s)
     w=cold; [ "$2" = - ] || w=warm; res=$(route $O $O/p$1.pos); rc=$?; q2=$(date +%s); tries="$tries$w lambda $1: $res; "
     say "f$p $w lambda $1: place $((q1 - q0)) s, route $((q2 - q1)) s, $res"
