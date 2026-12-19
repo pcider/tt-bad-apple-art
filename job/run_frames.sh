@@ -14,6 +14,7 @@ say() { echo "$(date +%T) $*" | tee -a $OUT/run.log; }
 W=/tmp/sv2w; rm -rf $W; mkdir -p $W /pdk /build $OUT/.work; cp -r $IN/v1 $W/; ln -sfn $W/v1/v2 /w; ln -sfn $W/v1/v2 /work
 ln -sfn $IN/pdk/gf180mcuD /pdk/gf180mcuD; ln -sfn $IN/pdk/gf180mcuD/libs.ref /pdk/libs.ref; ln -sfn $IN/pdk/gf180mcuD/libs.tech /pdk/libs.tech; ln -sfn $IN/builds/k175/runs /build/runs
 mkdir -p $W/v1/v2/route $W/v1/v2/place2/m; ln -sfn $OUT/.work $W/v1/v2/route/runs
+python3 $J/fix_bundle.py $W/v1/v2 || exit 1
 # Python packages not in the image (pinned, see requirements.txt), from the image's bundled pip
 PD=${PYDEPS:-/tmp/sv2py}; LDP=$(dirname "$(ls /nix/store/*-gcc-*-lib/lib/libstdc++.so.6 | head -1)"):$(dirname "$(ls /nix/store/*-zlib-*/lib/libz.so.1 | head -1)")
 py() { LD_LIBRARY_PATH=$LDP PYTHONPATH=$PD OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMBA_NUM_THREADS=1 NUMBA_CACHE_DIR=/tmp/numba python3 "$@"; }
@@ -86,7 +87,7 @@ for f in $(seq $A $Z); do p=$(printf %05d $f); K=$OUT/f$p; O=route/runs/F$p
   cp $O/p$1.sites $OUT/.work/sites_$p; prev=$OUT/.work/sites_$p
   while [ "$(jobs -rp | wc -l)" -ge 1 ]; do wait -n; done   # one sign-off runs beside the next frame's placement and route
   ( if post $f $O; then say "f$p $(cat $K/row.txt 2> /dev/null) $([ -f $K/FAILED ] && echo SIGNOFF_FAIL || echo PASS)"
-    else mkdir -p $K; { echo "post-route step failed"; tail -5 $O/so.log $O/m4/gen.log 2> /dev/null; } > $K/FAILED; say "f$p POST_FAIL"; fi ) &
+    else mkdir -p $K; { echo "post-route step failed"; tail -n 8 $O/so.log $O/m4/gen.log 2> /dev/null; } > $K/FAILED; say "f$p POST_FAIL"; fi ) &
 done; wait
 for f in $(seq $A $Z); do p=$(printf %05d $f); [ -f $OUT/f$p/FAILED ] && echo "$f $(head -1 $OUT/f$p/FAILED)"; done > $OUT/failed.txt
 py $J/collect.py $OUT > /dev/null 2>&1; rm -rf $OUT/.work; chown -R --reference=$OUT $OUT 2> /dev/null
