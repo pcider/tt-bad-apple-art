@@ -3,6 +3,9 @@ name: farm-batch
 # Each range is one runner job. Results go to the release named after the branch, never into git.
 # When the batch is done, the next batch branch is created from frame-farm and dispatched (workflow_dispatch is
 # allowed to start runs from GITHUB_TOKEN). Kill switch: repository variable FARM_ENABLED must be 'true'.
+# A batch may be started early by hand (to fill runner slots while the previous batch finishes its slowest ranges);
+# the previous batch then dispatches it a second time, and that second run sees the first and does nothing.
+# So a rerun of a batch needs a new branch name.
 on:
   push:
     branches: ['farm/batch-*']
@@ -22,6 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       ranges: ${{ steps.p.outputs.ranges }}
+      dup: ${{ steps.p.outputs.dup }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,6 +35,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           T=${TAG//\//-}
+          others=$(gh run list -R "$GITHUB_REPOSITORY" -w farm-batch.yaml -b "$TAG" -L 20 --json databaseId -q "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
+          if [ "$others" -gt 0 ]; then echo "batch already ran or is running: nothing to do"; echo 'ranges=[]' >> "$GITHUB_OUTPUT"; echo 'dup=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           gh release view "$T" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$T" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" -t "$T" -n "frame-farm results for $TAG"
           have=$(gh release view "$T" -R "$GITHUB_REPOSITORY" --json assets -q '[.assets[].name]')
@@ -86,7 +92,7 @@ jobs:
 
   next:
     needs: [plan, frames]
-    if: always() && vars.FARM_ENABLED == 'true' && needs.plan.result == 'success'
+    if: always() && vars.FARM_ENABLED == 'true' && needs.plan.result == 'success' && needs.plan.outputs.dup != 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
