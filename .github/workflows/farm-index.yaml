@@ -1,0 +1,33 @@
+name: farm-index
+# Lists every result archive of the farm releases and keeps only the small per-frame records (sign-off, row, same_as,
+# failure notes), so the cleanup batch can be planned without downloading the results anywhere.
+# Start it by pushing a branch named farm/index-*.
+on:
+  push:
+    branches: ['farm/index-*']
+permissions:
+  contents: read
+jobs:
+  index:
+    strategy:
+      matrix:
+        batch: ['001', '002', '003', '004', '005', '006', '007']
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T=farm-batch-${{ matrix.batch }}; mkdir -p idx/$T
+          for a in $(gh release view $T -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep '\.tar\.zst$'); do
+            for i in 1 2 3; do gh release download $T -R "$GITHUB_REPOSITORY" -p "$a" -O a.tar.zst --clobber && break; sleep 20; done
+            d=idx/$T/${a%.tar.zst}; mkdir -p $d
+            zstd -dc a.tar.zst | tar -t > $d/names.txt
+            zstd -dc a.tar.zst | tar -x -C $d --wildcards '*signoff.json' '*row.json' '*same_as.txt' '*FAILED' '*failed.txt' '*not_started.txt' 2> /dev/null || true
+            rm -f a.tar.zst
+          done
+          echo "$T: $(ls idx/$T | wc -l) archives"
+          tar -czf idx-${{ matrix.batch }}.tgz idx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: idx-${{ matrix.batch }}
+          path: idx-${{ matrix.batch }}.tgz
