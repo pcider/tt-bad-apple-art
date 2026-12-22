@@ -78,7 +78,9 @@ for f in $(seq $A $Z); do p=$(printf %05d $f); K=$OUT/f$p; O=route/runs/F$p
   r=$(rep $f); if [ -n "$r" ] && [ "$r" != "$f" ] && [ "$r" -ge $A ]; then mkdir -p $K; echo $r > $K/same_as.txt; continue; fi
   [ $(( $(date +%s) - T0 )) -gt $BUDGET ] && { echo $f >> $OUT/not_started.txt; continue; }
   mkdir -p $O; s=$(date +%s); ok=0; tries=
-  n=0; for a in "12 $prev" "12 -" "5 -"; do n=$((n + 1)); set -- $a; [ $n = 2 ] && [ "$prev" = - ] && continue   # skip the duplicate cold try
+  # tries: lambda 12 warm, 12 cold, 5 cold; LAMBDAS="2 1" (from the batch) tries only those, cold
+  if [ -n "${LAMBDAS:-}" ]; then L=; for l in $LAMBDAS; do L="$L$l -,"; done; else L="12 $prev,12 -,5 -,"; fi
+  n=0; IFS=, read -ra TRY <<< "${L%,}"; for a in "${TRY[@]}"; do n=$((n + 1)); set -- $a; [ -z "${LAMBDAS:-}" ] && [ $n = 2 ] && [ "$prev" = - ] && continue   # skip the duplicate cold try
     q0=$(date +%s); place $f $1 $2 $O/p$1 || { say "f$p place failed ($a)"; continue; }; q1=$(date +%s)
     w=cold; [ "$2" = - ] || w=warm; res=$(route $O $O/p$1.pos); rc=$?; q2=$(date +%s); tries="$tries$w lambda $1: $res; "
     say "f$p $w lambda $1: place $((q1 - q0)) s, route $((q2 - q1)) s, $res"

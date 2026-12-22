@@ -26,6 +26,7 @@ jobs:
     outputs:
       ranges: ${{ steps.p.outputs.ranges }}
       dup: ${{ steps.p.outputs.dup }}
+      lambdas: ${{ steps.p.outputs.lambdas }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,6 +45,7 @@ jobs:
           jq -c --argjson have "$have" '[.ranges[] | select((("f\(.[0])-\(.[1]).tar.zst") as $n | $have | index($n)) | not)]' batch.json > todo.json
           echo "todo $(jq length todo.json) of $(jq '.ranges | length' batch.json)"
           echo "ranges=$(cat todo.json)" >> "$GITHUB_OUTPUT"
+          echo "lambdas=$(jq -r '.lambdas // ""' batch.json)" >> "$GITHUB_OUTPUT"
 
   frames:
     needs: plan
@@ -71,7 +73,7 @@ jobs:
       - name: frames ${{ matrix.range[0] }}-${{ matrix.range[1] }}
         run: |
           mkdir -p out
-          docker run --rm -v "$PWD/job:/job:ro" -v "$PWD/bundle:/in:ro" -v "$PWD/out:/out" -e THREADS=$(nproc) -e BUDGET_MIN=300 "$IMG" \
+          docker run --rm -v "$PWD/job:/job:ro" -v "$PWD/bundle:/in:ro" -v "$PWD/out:/out" -e THREADS=$(nproc) -e BUDGET_MIN=300 -e LAMBDAS="${{ needs.plan.outputs.lambdas }}" "$IMG" \
             bash /job/run_frames.sh ${{ matrix.range[0] }} ${{ matrix.range[1] }} /in /out > out/job.log 2>&1 || echo "JOB_EXIT $?" >> out/job.log
           sudo chown -R "$USER" out; tail -20 out/job.log
       - name: upload
