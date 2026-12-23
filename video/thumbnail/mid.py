@@ -3,12 +3,13 @@ import sys, cv2, numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from pick import paths
 W,H=2560,1440; mode,f,out=sys.argv[1],int(sys.argv[2]),sys.argv[3]
+CUT=[float(c) for c in sys.argv[4:6]] or [.80,.56]   # where the silicon/wiring cut meets the top and bottom edge
 def pic(p,w,h,gain=1.22,add=136):
     im=cv2.cvtColor(cv2.resize(cv2.imread(p),(w,h),interpolation=cv2.INTER_AREA),cv2.COLOR_BGR2RGB).astype(np.float32)
     return Image.fromarray(np.uint8(np.clip((im-122)*gain+add-6,0,255)))
 def font(n,s): return ImageFont.truetype("/usr/share/fonts/noto/NotoSans-%s.ttf"%n,s)
 def split(f,w):
-    h=w*1596//1700; s,m=paths(f); a,b=pic(s,w,h),pic(m,w,h); k=Image.new("L",(w,h),0); x1,x2=int(w*.80),int(w*.56)
+    h=w*1596//1700; s,m=paths(f); a,b=pic(s,w,h),pic(m,w,h); k=Image.new("L",(w,h),0); x1,x2=(int(w*c) for c in CUT)
     ImageDraw.Draw(k).polygon([(x1,0),(w,0),(w,h),(x2,h)],fill=255); a.paste(b,(0,0),k); ImageDraw.Draw(a).line([(x1,0),(x2,h)],fill=(244,238,222),width=9); return a
 def shadow(img,box,r=40,op=.75):
     m=Image.new("L",(W,H),0); ImageDraw.Draw(m).rectangle((box[0]-6,box[1]+6,box[2]+6,box[3]+18),fill=int(255*op)); return Image.composite(Image.new("RGB",(W,H),(4,4,6)),img,m.filter(ImageFilter.GaussianBlur(r)))
