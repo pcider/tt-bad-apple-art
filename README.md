@@ -1,7 +1,9 @@
 # frame-farm
 
 Batch place and route of the Bad Apple tile: one legal chip layout per video frame, same netlist as the taped-out design
-on `main`. This branch has its own history and only holds what a runner needs to route one frame.
+on `main`. This branch has its own history and holds what a runner needs to route one frame, plus the video scripts.
+
+**[METHODOLOGY.md](METHODOLOGY.md) explains the whole process, the checks and the known limits.**
 
 - `route/scratch.tcl`: OpenROAD route of one placement (`pos/`) from the post-CTS design `s3/k175_postcts.def`
 - `pdk/`: the two GF180MCU standard cell LEF files the router reads (Apache 2.0, from the gf180mcu PDK)
@@ -11,3 +13,4 @@ on `main`. This branch has its own history and only holds what a runner needs to
   `farm-bundle` release, built by `job/build_bundle.sh`.
 - `.github/workflows/farm-batch.yaml`: one batch of frame ranges per `farm/batch-NNN` branch; results go to the
   release of the same name. Runs only while the repository variable `FARM_ENABLED` is `true`.
+- `video/`: scripts for the videos and the thumbnail
