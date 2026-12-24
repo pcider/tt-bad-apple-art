@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# v3 1080p clip: both panels are renders of the same per-frame chip from the frame farm (Metal4 view and delayered
+# v3 1080p clip: both panels are renders of the same per-frame chip from the batch runs (Metal4 view and delayered
 # silicon), source PV and simulated chip VGA insets, frame number and that chip's routing and sign-off. Video only;
 # the audio is muxed once on the full video.
 # usage: make_clip_v3.py --frames A B --chips chips.csv --out x.mp4 | --still F out.png

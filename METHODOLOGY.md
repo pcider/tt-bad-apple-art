@@ -151,8 +151,8 @@ The farm built 6,517 passing chips. Seven are not shown, because their frames re
 
 | what | where |
 |---|---|
-| Taped-out design | branch `main`, and https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/ |
-| This flow | branch `frame-farm` |
+| Taped-out design | branch [`main`](https://github.com/pcider/tt-bad-apple-art), and its [Tiny Tapeout GF26g page](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/) |
+| This flow | branch `yt-video` (this one) |
 | Layouts and check results | releases `farm-batch-001` to `farm-batch-010` |
 | Inputs for the runners | release `farm-bundle` |
 

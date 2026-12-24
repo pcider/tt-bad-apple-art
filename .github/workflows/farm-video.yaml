@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: frame-farm
+          ref: yt-video
           sparse-checkout: video
       - env:
           GH_TOKEN: ${{ github.token }}

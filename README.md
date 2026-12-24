@@ -1,7 +1,7 @@
-# frame-farm
+# yt-video: Bad Apple!! but every frame is a working chip
 
 Batch place and route of the Bad Apple tile: one legal chip layout per video frame, same netlist as the taped-out design
-on `main`. This branch has its own history and holds what a runner needs to route one frame, plus the video scripts.
+on [`main`](https://github.com/pcider/tt-bad-apple-art) ([Tiny Tapeout GF26g](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/)). This branch has its own history and holds what a runner needs to route one frame, plus the video scripts.
 
 **[METHODOLOGY.md](METHODOLOGY.md) explains the whole process, the checks and the known limits.**
 

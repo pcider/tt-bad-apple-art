@@ -1,7 +1,7 @@
 name: farm-batch
 # One batch of frames per branch (farm/batch-NNN). The branch holds batch.json: {"batch": N, "ranges": [[first, last], ...]}.
 # Each range is one runner job. Results go to the release named after the branch, never into git.
-# When the batch is done, the next batch branch is created from frame-farm and dispatched (workflow_dispatch is
+# When the batch is done, the next batch branch is created from yt-video and dispatched (workflow_dispatch is
 # allowed to start runs from GITHUB_TOKEN). Kill switch: repository variable FARM_ENABLED must be 'true'.
 # A batch may be started early by hand (to fill runner slots while the previous batch finishes its slowest ranges);
 # the previous batch then dispatches it a second time, and that second run sees the first and does nothing.
@@ -39,7 +39,7 @@ jobs:
           others=$(gh run list -R "$GITHUB_REPOSITORY" -w farm-batch.yaml -b "$TAG" -L 20 --json databaseId -q "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | length")
           if [ "$others" -gt 0 ]; then echo "batch already ran or is running: nothing to do"; echo 'ranges=[]' >> "$GITHUB_OUTPUT"; echo 'dup=true' >> "$GITHUB_OUTPUT"; exit 0; fi
           gh release view "$T" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$T" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" -t "$T" -n "frame-farm results for $TAG"
+            gh release create "$T" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" -t "$T" -n "yt-video results for $TAG"
           have=$(gh release view "$T" -R "$GITHUB_REPOSITORY" --json assets -q '[.assets[].name]')
           # skip ranges whose result archive is already uploaded (reruns only redo what is missing)
           jq -c --argjson have "$have" '[.ranges[] | select((("f\(.[0])-\(.[1]).tar.zst") as $n | $have | index($n)) | not)]' batch.json > todo.json
@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: frame-farm
+          ref: yt-video
       - name: inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: frame-farm
+          ref: yt-video
           sparse-checkout: batches
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -108,7 +108,7 @@ jobs:
           [ -f batches/$nx.json ] || { echo "no batch $nx: farm finished"; exit 0; }
           B=farm/batch-$nx
           if ! gh api "repos/$GITHUB_REPOSITORY/branches/$B" >/dev/null 2>&1; then
-            base=$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/frame-farm -q .object.sha)
+            base=$(gh api repos/$GITHUB_REPOSITORY/git/ref/heads/yt-video -q .object.sha)
             tree=$(gh api repos/$GITHUB_REPOSITORY/git/trees -f base_tree="$(gh api repos/$GITHUB_REPOSITORY/git/commits/$base -q .tree.sha)" \
               -f 'tree[][path]=batch.json' -f 'tree[][mode]=100644' -f 'tree[][type]=blob' -f "tree[][content]=$(cat batches/$nx.json)" -q .sha)
             c=$(gh api repos/$GITHUB_REPOSITORY/git/commits -f message="farm: batch $nx" -f tree="$tree" -f "parents[]=$base" -q .sha)
