@@ -1,13 +1,37 @@
 ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg)
 
-# Bad Apple!! song + video in gates
+# Bad Apple!! drawn in 6,510 chip layouts
 
-A chip that plays *Bad Apple!!* for 219 seconds: the melody on a speaker and the shadow-art video on a VGA monitor. Both are stored entirely in standard-cell logic, with no flash, RAM or external memory.
+This repository holds one small chip that plays *Bad Apple!!*, and a video in which **every frame is a different layout of that same chip**.
 
-**Taped out on Tiny Tapeout GF26g: [see the chip](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/)**
+A chip layout is the drawing a factory works from: where each logic gate sits and how the wires join them. The same circuit can be laid out in countless ways. So for each frame of the video, the gates and wires were arranged to look like that frame, while still forming the complete circuit.
+
+## What is new here
+
+As far as I know, nobody had done these four things before:
+
+1. **A video where every frame is its own chip layout.** The 6,572 frames use 6,510 different layouts, because identical frames share one. Each was placed, routed and checked separately.
+2. **Pictures made from the working gates.** Chip art is usually extra metal added beside or on top of a circuit. Here the gates are the ink: they gather in the white areas and keep out of the black ones as far as they can.
+3. **Real wires bent to follow the picture.** After a layout is finished, its top layer of signal wires (Metal4) is routed again to avoid black areas where it can. Every wire still joins the same pins. Leftover white space is filled with unconnected metal.
+4. **A full-length song and video stored in logic gates.** The chip plays the melody and 175 small black-and-white pictures over all 219 seconds, with no memory chip, no RAM and no processor. The notes and pictures are built into the gates themselves.
+
+The fourth is the chip that was **[taped out on Tiny Tapeout GF26g](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/)**, meaning it was sent to be manufactured. The first three are the video. Its layouts exist as files, not as manufactured chips.
+
+**Were they really checked?** Every layout matches the circuit and has no errors in the main layout rule check (Magic DRC) or the antenna check. They are not ready to manufacture as they are: all of them miss timing in the slowest conditions (125 C, 3.0 V), and some metal density rules fail. They were also not simulated one by one.
+
+More about the video, on the [`yt-video`](https://github.com/pcider/tt-bad-apple-art/tree/yt-video) branch:
+
+- [How it was made](https://github.com/pcider/tt-bad-apple-art/blob/yt-video/METHODOLOGY.md): the process, checks and known limits
+- [How the gates are placed](https://github.com/pcider/tt-bad-apple-art/blob/yt-video/PLACER.md): the program that balances picture against wiring
+- [Releases](https://github.com/pcider/tt-bad-apple-art/releases): the layouts and check results
+
+## The taped-out chip
+
+It plays the melody on a speaker and the shadow-art video on a VGA monitor.
 
 | | |
 |---|---|
+| Tiny Tapeout page | [Bad Apple!! song + video in gates](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/) |
 | Shuttle | [TTGF26G](https://app.tinytapeout.com/shuttles/ttgf26g), GF180MCU, 1x2 tile, address 102 |
 | Top module | `tt_um_pcider_bad_apple_vga` |
 | Taped-out commit | [`b606191`](https://github.com/pcider/tt-bad-apple-art/tree/b606191f744506d3da9284b261a3e064667fc360) |
@@ -15,13 +39,6 @@ A chip that plays *Bad Apple!!* for 219 seconds: the melody on a speaker and the
 
 - [Datasheet](docs/info.md): how it works, pinout and how to run it on the demo board
 - [VGA Playground](https://vga-playground.com/?repo=https://github.com/pcider/tt-bad-apple-art): try it in the browser
-
-## Bad Apple!! but every frame is a working chip
-
-The [`yt-video`](https://github.com/pcider/tt-bad-apple-art/tree/yt-video) branch takes this circuit and gives every frame of the video its own chip layout: 6,510 of them, each placed, routed and checked so that its cells and wires draw the picture.
-
-- [How it was made](https://github.com/pcider/tt-bad-apple-art/blob/yt-video/METHODOLOGY.md): process, checks and known limits
-- [Releases](https://github.com/pcider/tt-bad-apple-art/releases): the layout and check results of every frame
 
 ## How it works
 
