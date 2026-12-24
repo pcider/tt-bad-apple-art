@@ -2,63 +2,71 @@
 
 # Bad Apple!! song + video in gates
 
-A Tiny Tapeout chip (GF180, 1x2 tile, top module `tt_um_pcider_bad_apple_vga`) that plays the *Bad Apple!!* melody and a synchronized silhouette version of the shadow-art video on a VGA monitor for 219 seconds, with both stored entirely in standard-cell logic: no flash, no RAM, nothing external but a monitor and a speaker.
+A chip that plays *Bad Apple!!* for 219 seconds: the melody on a speaker and the shadow-art video on a VGA monitor. Both are stored entirely in standard-cell logic, with no flash, RAM or external memory.
 
-- [Datasheet: how it works, pinout, how to test](docs/info.md)
-- Try it in the browser: [VGA Playground](https://vga-playground.com/?repo=https://github.com/pcider/tt-bad-apple-art)
+**Taped out on Tiny Tapeout GF26g: [see the chip](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/)**
+
+| | |
+|---|---|
+| Shuttle | [TTGF26G](https://app.tinytapeout.com/shuttles/ttgf26g), GF180MCU, 1x2 tile, address 102 |
+| Top module | `tt_um_pcider_bad_apple_vga` |
+| Taped-out commit | [`b606191`](https://github.com/pcider/tt-bad-apple-art/tree/b606191f744506d3da9284b261a3e064667fc360) |
+| Clock | 25.175 MHz |
+
+- [Datasheet](docs/info.md): how it works, pinout and how to run it on the demo board
+- [VGA Playground](https://vga-playground.com/?repo=https://github.com/pcider/tt-bad-apple-art): try it in the browser
+
+## Bad Apple!! but every frame is a working chip
+
+The [`yt-video`](https://github.com/pcider/tt-bad-apple-art/tree/yt-video) branch takes this circuit and gives every frame of the video its own chip layout: 6,510 of them, each placed, routed and checked so that its cells and wires draw the picture.
+
+- [How it was made](https://github.com/pcider/tt-bad-apple-art/blob/yt-video/METHODOLOGY.md): process, checks and known limits
+- [Releases](https://github.com/pcider/tt-bad-apple-art/releases): the layout and check results of every frame
 
 ## How it works
 
-- **Song:** shadow1229's TT03 Bad Apple player, rewritten lean: the same 12 kHz bitstream, checked tick for tick against the original Verilog, from 33 flip-flops instead of 175 (about 9,600 um2 of cells instead of 22,900). The melody is 153 phrase ids pointing at 22 phrases of up to 8 notes, played as a 1-bit square wave on `uio[7]` (inverted copy on `uio[6]`). `src/song_rom.v` is generated from the TT03 tables by `tools/gen_song_rom.py`.
-- **Video:** 175 keyframes of 32x24 (stored at 16x12 and smoothed with Scale2x), one new picture every 1.25 seconds, spread evenly over the whole song. Each keyframe is held until the next; there is no interpolation. The frames are a Boolean function of keyframe number and row, synthesised straight into gates, and drawn while racing the VGA beam at 640x480, 60 Hz, on a Tiny VGA PMOD (`uo[7:0]`).
-- **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the frame counter steps every 15,022 song ticks, so picture and music stay locked. `ui[0]` pauses both.
+- **Song:** 153 phrase ids point at 22 short phrases, played as a 1-bit square wave on `uio[7]` (inverted on `uio[6]`). It is a smaller rewrite of shadow1229's TT03 player, with 33 flip-flops instead of 175, checked tick for tick against the original.
+- **Video:** 175 keyframes, one every 1.25 seconds, stored as 16x12 pixels and smoothed to 32x24. They are drawn straight to 640x480 VGA at 60 Hz on `uo[7:0]`, with no frame buffer.
+- **Sync:** song and video share one clock, so they stay locked. `ui[0] = 1` pauses both, and a pulse on `rst_n` restarts them.
 
 ## How to test
 
-1. Tiny VGA PMOD on the output header, TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) on the bidirectional header.
-2. On the demo board, select `tt_um_pcider_bad_apple_vga`, set the clock to 25.175 MHz, `ui[0] = 0`, and release `rst_n`. The datasheet has the MicroPython steps.
-3. Video and song start together; `ui[0] = 1` pauses, a `rst_n` pulse restarts. After 219 s the last picture holds until the song loops (see the datasheet).
+On the demo board:
 
-Simulation:
+1. Plug a Tiny VGA PMOD into the output header, and a TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) into the bidirectional header.
+2. Select `tt_um_pcider_bad_apple_vga`, set the clock to 25.175 MHz, set `ui[0] = 0` and release `rst_n`.
+
+In simulation:
 
 ```sh
 cd test
-make                  # cocotb: VGA timing, audio, pause
+make                  # VGA timing, audio and pause
+make audio            # melody against the TT03 recording
 bash run_video.sh     # renders frames and checks them pixel for pixel
-cd ..
-make -C test audio    # melody against the TT03 recording
 ```
 
-Song equivalence against the verbatim TT03 player (`test/tt03_player_ref.v`), from the repository root:
+To compare the song with the original TT03 player, from the repository root:
 
 ```sh
 iverilog -g2005 -o /tmp/cmp.vvp test/compare_tb.v $(grep -o '"[a-z_0-9]*\.v"' info.yaml | tr -d '"' | sed 's#^#src/#') && vvp /tmp/cmp.vvp | grep COMPARE
 iverilog -g2005 -o /tmp/loop.vvp test/song_loop_tb.v src/player.v src/song_rom.v && vvp /tmp/loop.vvp   # two whole song loops
 ```
 
-## Building the video ROM
+## Building it
 
-`src/video_rom.v` is generated by `tools/gen_video_rom.py` from 80x60 1-bit Bad Apple frames (not included). The committed ROM uses `--keyframes 175`. With the default Tiny Tapeout flow 131 keyframes (`--size 64`) was the most that passed: more fail detailed placement, and fixing placement (synthesis buffering plus a gated ROM address) only moves the limit to horizontal routing on Metal3. The build recipe in `src/config.json` (relaxed first repair, no delay cells, repair after global routing, cell padding) gets 175 keyframes through routing with Metal3 at 93.8%; 185 stopped at global routing. See the datasheet for the options and the numbers.
+- **ROMs:** `tools/gen_song_rom.py` writes `src/song_rom.v`. `tools/gen_video_rom.py --keyframes 175` writes `src/video_rom.v` from 80x60 1-bit frames, which are not included.
+- **Layout:** `gds/`, `lef/` and `gl/` hold the exact layout that was checked and submitted. The `gds` workflow packages those files and does not run the flow again.
+- **Why 175 keyframes:** it is the most that routed in this tile. The default flow stopped at 131, and the settings in `src/config.json` made the difference. The [datasheet](docs/info.md) has the details.
 
-## Submission
+## Other versions
 
-The layout is submitted as a custom GDS: `gds/`, `lef/` and `gl/` are the final GDS, LEF and powered netlist of the local build `ls64p-k175-noguard` (precheck 13/13, 0 DRC, LVS and antenna errors), and `.github/workflows/gds.yaml` packages them with `tt-gds-action/custom_gds` instead of running the flow again, so the chip is exactly the layout that was checked.
+- **TTGF26F:** tag [`ttgf26f`](../../tree/ttgf26f) is an earlier submission (project 7467) with 131 keyframes and Bad Apple frames drawn in Metal4.
+- **Experiments:** [EXPERIMENTS.md](EXPERIMENTS.md) lists the other designs, each on its own branch, and how their builds ended.
 
-| Shuttle | Commit | Design |
-|---|---|---|
-| TTGF26F (project 7467) | tag [`ttgf26f`](../../tree/ttgf26f) | 131 keyframes, plus 575 Bad Apple frames drawn in Metal4 after routing and an art viewer for them |
-| TTGF26G | `main` | 175 keyframes, no art |
+## Credits
 
-## Experiments
+The song player is a port of [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple), written by **shadow1229** for Tiny Tapeout TT03. The original design and its Verilog sources are licensed under the **Apache License 2.0**, and the ported sources in `src/` keep that licence. See [LICENSE](LICENSE).
 
-Every other design tried on the way here is kept on its own branch: more keyframes (165, and 175 with its development history), cut-timed and interlaced keyframes, transform-coded video (256 to 768 real frames), segment reuse, short clips, 1x1 song and Metal4 art tiles, routing experiments and 2x2 capacity builds. [EXPERIMENTS.md](EXPERIMENTS.md) lists them with what each one tries and how its build ended.
+The source frames come from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player). Prior art for video in gates: [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple).
 
-## Credits and NOTICE
-
-The song player is a port of [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple), originally written by **shadow1229** for Tiny Tapeout TT03. The original design and its Verilog sources are licensed under the **Apache License 2.0**; the ported sources in `src/` retain that licence. See the repository's [LICENSE](LICENSE) file for the full Apache-2.0 text.
-
-Source frames come from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player). Prior art for video in gates: [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple).
-
-*Bad Apple!!* is a song by ZUN (Team Shanghai Alice) from the Touhou Project, arranged by Alstroemeria Records (feat. nomico); the shadow-art video is by Anira. This project plays a simplified melody and low-resolution frames derived from these original works. It does not claim them, and all rights remain with their owners.
-
-Learn more about Tiny Tapeout at https://tinytapeout.com.
+*Bad Apple!!* is a song by ZUN (Team Shanghai Alice) from the Touhou Project, arranged by Alstroemeria Records (feat. nomico). The shadow-art video is by Anira. This project plays a simplified melody and low-resolution frames derived from these works. It does not claim them, and all rights remain with their owners.
