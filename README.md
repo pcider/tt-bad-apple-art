@@ -11,6 +11,7 @@ on [`main`](https://github.com/pcider/tt-bad-apple-art) ([Tiny Tapeout GF26g](ht
 - `job/run_frames.sh`: one range of frames inside the LibreLane image: picture placement, route, Metal4 picture,
   sign-off, renders. Its inputs (PDK subset, design, frame masks) are the `job_bundle.tar.zst` asset of the
   `farm-bundle` release, built by `job/build_bundle.sh`.
+- `job/sa.c`: the picture-aware placer, explained in [PLACER.md](PLACER.md)
 - `.github/workflows/farm-batch.yaml`: one batch of frame ranges per `farm/batch-NNN` branch; results go to the
   release of the same name. Runs only while the repository variable `FARM_ENABLED` is `true`.
 - `video/`: scripts for the videos and the thumbnail
