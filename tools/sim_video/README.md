@@ -8,7 +8,7 @@ This harness runs the whole design (`tt_um_pcider_bad_apple_vga`) cycle by cycle
 brew install verilator ffmpeg     # Verilator 5.x, ffmpeg with ffplay
 ```
 
-Python 3 (standard library only) for the checks. `run.sh` expects both tools in `/opt/homebrew/bin`; edit `VERILATOR` and `FFMPEG` at the top if yours live elsewhere.
+Python 3 (standard library only) for the checks. `run.sh` finds `verilator` and `ffmpeg` on `PATH` (falling back to `/opt/homebrew/bin`); set `VERILATOR=...` or `FFMPEG=...` to use other copies. It has been run on Apple Silicon Macs only.
 
 ## Quick start
 
@@ -18,7 +18,7 @@ From the repository root:
 bash tools/sim_video/run.sh
 ```
 
-This builds the simulator, plays the full 220 s (219 s of song plus 1 s), and writes to `.scratch/sim/` (git-ignored):
+This builds the simulator, plays 220 s (the 219 s video plus 1 s, which covers the whole melody), and writes to `.scratch/sim/` (git-ignored):
 
 | File | What |
 |---|---|

@@ -4,8 +4,14 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT_DIR"
 
-VERILATOR="/opt/homebrew/bin/verilator"
-FFMPEG="/opt/homebrew/bin/ffmpeg"
+# Tools come from PATH; set VERILATOR or FFMPEG to use other copies
+VERILATOR="${VERILATOR:-$(command -v verilator || echo /opt/homebrew/bin/verilator)}"
+FFMPEG="${FFMPEG:-$(command -v ffmpeg || echo /opt/homebrew/bin/ffmpeg)}"
+# -mcpu=native is the Arm spelling; x86 compilers want -march=native
+case "$(uname -m)" in
+    arm64|aarch64) NATIVE="-mcpu=native" ;;
+    *) NATIVE="-march=native" ;;
+esac
 OUT_DIR=".scratch/sim"
 BUILD_DIR="$OUT_DIR/build"
 BIN="$BUILD_DIR/sim_vga"
@@ -15,7 +21,7 @@ mkdir -p "$BUILD_DIR"
 echo "=== 1. Build Verilator simulator (--threads 1, -O3, -fno-case, LTO) ==="
 "$VERILATOR" --cc --exe --build -j 8 \
     -O3 -fno-case --x-assign fast --x-initial fast -Wno-fatal --threads 1 \
-    -CFLAGS "-std=c++17 -O3 -mcpu=native -flto" \
+    -CFLAGS "-std=c++17 -O3 $NATIVE -flto" \
     -LDFLAGS "-flto" \
     -MAKEFLAGS "OPT_FAST=-O3 OPT_GLOBAL=-O3" \
     --top-module tt_um_pcider_bad_apple_vga \
