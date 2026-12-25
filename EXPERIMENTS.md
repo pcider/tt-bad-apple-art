@@ -16,7 +16,7 @@ cd tt-bad-apple-art
 git switch bad-apple-video-ls64-k175
 ```
 
-Each branch has its own README and datasheet (`docs/info.md`); on a few of the prototype branches these still describe the design the branch started from, so the commit messages are the better guide there. The `bad-apple`, `bad-apple-art*`, `bad-apple-1x1-art` and `bad-apple-video-*` branches come from the development repository and share no history with `main`, so compare them with each other rather than with `main`.
+Each branch has its own README and datasheet (`docs/info.md`); on a few of the prototype branches these still describe the design the branch started from, so the commit messages are the better guide there. The `bad-apple`, `bad-apple-art*`, `bad-apple-1x1-art` and `bad-apple-video-*` branches come from the development repository and share no history with `main`, so compare them with each other rather than with `main`. The `bad-apple-vga*` and `bad-apple-2x2-*` branches do share history with `main`.
 
 Chip-simulation and preview videos were made for many of these builds, but they are not in the repository.
 
