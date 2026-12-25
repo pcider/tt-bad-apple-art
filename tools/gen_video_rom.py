@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 # Generator for Bad Apple!! gate-level video ROM and parameter metadata.
-# Reads 80x60 1-bit frames (600 bytes/frame, MSB first) and emits src/video_rom.v
-# plus a JSON file of parameters and quality metrics.
+# Reads 80x60 1-bit frames (600 bytes/frame, MSB first; bad_apple/badapple80x60.bin
+# from shadow1229/tt07-vga-player) and emits src/video_rom.v plus a JSON file of
+# parameters and quality metrics. The committed ROM uses --keyframes 175
+# (test/check_generated.sh downloads the frames and checks this).
 
 import argparse
 import json
@@ -16,7 +18,7 @@ BYTES_PER_FRAME = (SRC_W * SRC_H) // 8
 VGA_W = 640
 VGA_H = 480
 
-# Full ROM at SIZE=100: Strategy 5, 32x24 effective (16x12 coarse), 204 keyframes; default SIZE=52 (106) is what routes
+# Full ROM at SIZE=100: Strategy 5, 32x24 effective (16x12 coarse), 204 keyframes; the committed ROM uses --keyframes 175
 BASE_KEYFRAMES_BY_RES = {
     (24, 18): 320,
     (32, 24): 204,
