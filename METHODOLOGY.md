@@ -106,6 +106,7 @@ A frame counted as done only with Magic DRC 0, LVS match, connectivity pass and 
 One chip needs about 25 minutes of runner time, so thousands of chips need many machines.
 
 - **Batches:** each batch of frame ranges had its own branch (`farm/batch-NNN`) and started the next one when it finished.
+  The branches have since been removed. The release tags `farm-batch-NNN` keep the commits.
 - **Runners:** free `ubuntu-24.04-arm` machines, up to 40 at once, with the LibreLane 3.0.14 container.
 - **Same result everywhere:** the annealer avoids the system maths library, so x86 and ARM give identical placements.
 - **Results outside git:** each range is uploaded as one archive to a release named after its batch.
