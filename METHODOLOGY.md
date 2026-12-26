@@ -1,7 +1,7 @@
 # Bad Apple!! but every frame is a verified chip layout: process and methodology
 
-How 6,572 video frames became 6,510 separately placed, routed and checked chip layouts, and how the videos were made
-from them. The numbers come from the result files of the run (December 2026). Known limits are listed near the end.
+This is how 6,572 video frames became 6,510 separately placed, routed and checked chip layouts, and how the videos were
+made from them. The numbers come from the result files of the run in December 2026.
 
 ## In short
 
@@ -9,46 +9,47 @@ from them. The numbers come from the result files of the run (December 2026). Kn
   that plays Bad Apple!! over VGA with sound, taped out on Tiny Tapeout GF26g. Only the physical layout changes.
 - The picture appears twice in each layout: in **where the logic cells sit** (silicon) and in **the top wiring layer**
   (Metal4).
-- Each layout then goes through layout, netlist, connectivity, antenna and timing checks.
+- Each layout is checked for design rules, a match with the netlist, connectivity, antenna errors and timing.
 - The work ran on free GitHub Actions runners in about four days.
 
-"Working chip" here means that the layout matches the netlist of the taped-out design and passes the checks below. The
-per-frame layouts were not manufactured, and they were not simulated one by one.
+"Verified" here means that the layout matches the netlist of the taped-out design and passes the pass/fail checks in
+section 6. It does not cover slow-corner timing or metal density, which are listed under known limits. The per-frame
+layouts were not manufactured, and they were not simulated one by one.
 
 ## 1. Preparing the pictures
 
-The source video has 6,572 frames at 30 fps. Each frame is scaled over the whole tile and turned into black and white with
-hysteresis (a pixel turns white above 150 and stays white above 105), so edges do not flicker between frames. Frames with
-the same picture as the one before share a chip.
+The source video has 6,572 frames at 30 fps. Each frame is scaled over the whole tile and turned into black and white
+with hysteresis (a pixel turns white above 150 and stays white above 105), so edges do not flicker between frames.
+Frames with the same picture as the one before share a chip.
 
 ## 2. Can a frame reuse the routing of the previous one?
 
-This was tested first, because it would have saved most of the work. It does not help:
+I tested this first, because it would have saved most of the work. It does not help:
 
 - OpenROAD's detailed router keeps existing wires only if nothing moved.
 - After moving 94 cells and removing their 267 nets, the router started at 40,859 violations and aborted.
 
-So every chip is routed from scratch. What is reused is the **placement**: a frame can start from the cell positions of the
-frame before it, which takes a few seconds and keeps the motion smooth.
+So every chip is routed from scratch. The **placement** can be reused, though. A frame can start from the cell positions
+of the frame before it, which takes a few seconds and keeps the motion smooth.
 
 ## 3. Placing the cells (`job/sa.c`)
 
-A normal placer only tries to keep wires short. This one is a simulated annealer on the real rows and sites, so its result
-is always legal. It minimises three things together:
+A normal placer only tries to keep wires short. This one is a simulated annealer on the real rows and sites, so its
+result is always legal. It minimises three things together:
 
 1. total wire length,
 2. logic area on black parts of the picture, multiplied by a weight called lambda,
 3. predicted routing violations.
 
-The third term made the project possible. Placements that followed the picture but ignored wiring could not be routed. The
-prediction was fitted on violation maps from real routing runs: for each 8.4 um square, load = horizontal demand
-+ 2 x vertical demand + 2 x pins, averaged over 3x3 squares, and violations grow with the cube of the load above a limit.
+Without the third term, placements that followed the picture could not be routed. I fitted the prediction to violation
+maps from real routing runs: for each 8.4 um square, load = horizontal demand + 2 x vertical demand + 2 x pins, averaged
+over 3x3 squares, and violations grow with the cube of the load above a limit.
 
-Other placers were tried and dropped: greedy moves with a congestion budget, picture-shaped global placement, and shifting
-cells within rows. Their pictures were weaker or could not be routed.
+I also tried greedy moves with a congestion budget, picture-shaped global placement, and shifting cells within rows.
+Their pictures were weaker or could not be routed.
 
-Lambda sets how strongly the picture pulls. 12 was the highest value that routed reliably in tests; at 20, one of three test
-frames failed. Frames that did not route at 12 were tried again at 5, and the last 14 at 2.
+Lambda sets how strongly the picture pulls. 12 was the highest value that routed reliably in tests; at 20, one of three
+test frames failed. Frames that did not route at 12 were tried again at 5, and the last 14 at 2.
 
 | lambda | chips |
 |---|---|
@@ -60,7 +61,7 @@ Placement took a median of 4 seconds per chip.
 
 ## 4. Routing (`route/scratch.tcl`, `job/watchlog.py`)
 
-OpenROAD does global routing, then detailed routing. Around it:
+OpenROAD does global routing, then detailed routing. My scripts add three things around it:
 
 - **Watchdog:** a run is stopped when its violations are far above a known good run, stop improving for 8 passes, or pass
   one hour. The next, easier setting is then tried.
@@ -103,19 +104,19 @@ A frame counted as done only with Magic DRC 0, LVS match, connectivity pass and 
 
 ## 7. Running it on GitHub Actions
 
-One chip needs about 25 minutes of runner time, so thousands of chips need many machines.
+One chip needs about 25 minutes of runner time, so I ran many machines at once.
 
 - **Batches:** each batch of frame ranges had its own branch (`farm/batch-NNN`) and started the next one when it finished.
   The branches have since been removed. The release tags `farm-batch-NNN` keep the commits.
 - **Runners:** free `ubuntu-24.04-arm` machines, up to 40 at once, with the LibreLane 3.0.14 container.
 - **Same result everywhere:** the annealer avoids the system maths library, so x86 and ARM give identical placements.
 - **Results outside git:** each range is uploaded as one archive to a release named after its batch.
-- **Restartable:** ranges that are already uploaded are skipped, and a repository variable stops everything.
+- **Stopping and restarting:** ranges that are already uploaded are skipped, and a repository variable stops everything.
 
-Batches 001 to 007 left frames unfinished: about 1,000 had not started when their job ran out of time, and 126 had failed.
-Batches 008 and 009 retried them in ranges of at most 4 frames, and batch 010 finished the last 14. In the end, every frame
-had a passing chip. The main run went from 18 to 22 December 2026 and used about 2,770 hours of runner time on the chips
-shown. Failed frames and lost jobs come on top of that.
+Batches 001 to 007 left frames unfinished: about 1,000 had not started when their job ran out of time, and 126 had
+failed. Batches 008 and 009 retried them in ranges of at most 4 frames, and batch 010 finished the last 14, so every
+frame has a passing chip. The main run went from 18 to 22 December 2026 and used about 2,770 hours of runner time on the
+chips shown. Failed frames and lost jobs come on top of that.
 
 ## 8. Making the videos
 
@@ -167,12 +168,12 @@ To rebuild frames, unpack the bundle and run this inside the LibreLane container
 job/run_frames.sh <first frame> <last frame> <bundle dir> <output dir>
 ```
 
-The scripts in `video/` are the ones used for the videos. They expect this project's folder layout on the render machine,
-so they need path changes to run elsewhere.
+The scripts in `video/` are the ones used for the videos. They expect this project's folder layout on the render
+machine, so they need path changes to run elsewhere.
 
 ## Credits
 
 Tools: OpenROAD, LibreLane, Magic, Netgen, KLayout, the GF180MCU open PDK and Tiny Tapeout.
 
-Bad Apple!! original music by ZUN (Touhou Project). Arrangement by Alstroemeria Records feat. nomico. Shadow-art video by
-Anira. All rights to the song and video remain with their owners.
+Bad Apple!! original music by ZUN (Touhou Project). Arrangement by Alstroemeria Records feat. nomico. Shadow-art video
+by Anira. All rights to the song and video remain with their owners.

@@ -2,9 +2,7 @@
 
 [![Watch the video on YouTube](video/thumbnail/youtube-play.jpg)](https://www.youtube.com/watch?v=Clic4RbdkD4)
 
-One chip layout per frame of the video: 6,510 layouts of the same circuit as the taped-out chip on [`main`](https://github.com/pcider/tt-bad-apple-art) ([Tiny Tapeout GF26g](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/)). This branch has its own history. It holds the scripts that made the layouts and the videos.
-
-**Start here**
+Every frame of the video is its own chip layout: 6,510 layouts of the same circuit as the taped-out chip on [`main`](https://github.com/pcider/tt-bad-apple-art) ([Tiny Tapeout GF26g](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/)). This branch holds the scripts that made the layouts and the videos. It shares no history with `main`.
 
 - [METHODOLOGY.md](METHODOLOGY.md): the whole process, the checks and the known limits
 - [PLACER.md](PLACER.md): how the picture-aware placer works
