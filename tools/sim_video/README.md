@@ -8,7 +8,7 @@ This harness runs the whole design (`tt_um_pcider_bad_apple_vga`) cycle by cycle
 brew install verilator ffmpeg     # Verilator 5.x, ffmpeg with ffplay
 ```
 
-Python 3 (standard library only) for the checks. `run.sh` expects both tools in `/opt/homebrew/bin`; edit `VERILATOR` and `FFMPEG` at the top if yours live elsewhere.
+The checks also need Python 3 (standard library only). `run.sh` expects both tools in `/opt/homebrew/bin`; edit `VERILATOR` and `FFMPEG` at the top if yours live elsewhere.
 
 ## Quick start
 
@@ -63,7 +63,7 @@ Sound is only written to the WAV, not played live.
 - **Inputs:** `ena = 1`, `ui_in = 0`, `uio_in = 0`, `rst_n` held low for a few cycles and then released, clock at 25.175 MHz.
 - **Video:** like a monitor, it finds the frame from the HSYNC (`uo[7]`) and VSYNC (`uo[3]`) edges and samples the 2-bit colour pins (Tiny VGA PMOD order) on every visible pixel. It never looks inside the design, so it checks the real pin behaviour, timing included.
 - **Audio:** it averages `uio_out[7] & uio_oe[7]` over each 48 kHz sample period (25,175,000 / 48,000 clocks), much as the audio PMOD's RC filter would, and also checks that `uio[6]` is always the inverse.
-- **Speed:** Verilator with `--threads 1`, `-O3`, `-fno-case` and link-time optimisation; one thread was about 2.8 times faster than two for this design.
+- **Speed:** Verilator runs with `--threads 1`, `-O3`, `-fno-case` and link-time optimisation. For this design, one thread was about 2.8 times faster than two.
 
 ## Changing the design
 
