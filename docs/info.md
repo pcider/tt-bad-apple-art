@@ -9,15 +9,13 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This 1x2 GF180 tile plays the *Bad Apple!!* melody and a synchronized black-and-white silhouette video on a 640x480, 60 Hz VGA monitor. Both are stored entirely in standard-cell logic: there is no ROM macro, RAM or external memory.
+This 1x2 GF180 tile plays the *Bad Apple!!* melody and a synchronized black-and-white silhouette video on a 640x480, 60 Hz VGA monitor. Both are stored entirely in standard-cell logic, with no ROM macro, RAM or external memory.
 
-In short:
-
-- **One clock.** Everything runs from the 25.175 MHz VGA pixel clock. A modulo-2098 counter makes a one-cycle 12 kHz clock enable (25,175,000 / 2098 = 11,999.523 Hz, -0.0040%); there are no derived clocks.
-- **Song player** (`player.v`, `song_rom.v`). On each 12 kHz tick the player steps through 153 phrase ids that point at 22 phrases of up to 8 notes, and toggles a 1-bit square wave at the note's pitch. The output is the same bitstream as [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple), checked tick for tick against the original Verilog, from a lean rewrite with 33 flip-flops instead of 175 (see "Lean song engine").
+- **One clock.** Everything runs from the 25.175 MHz VGA pixel clock, with no derived clocks. A modulo-2098 counter makes a one-cycle 12 kHz clock enable (25,175,000 / 2098 = 11,999.523 Hz, -0.0040%).
+- **Song player** (`player.v`, `song_rom.v`). On each 12 kHz tick the player steps through 153 phrase ids that point at 22 phrases of up to 8 notes, and toggles a 1-bit square wave at the note's pitch. It is a lean rewrite of [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple) with 33 flip-flops instead of 175 (see "Lean song engine"). The output is the same bitstream, checked tick for tick against the original Verilog.
 - **Keyframes in a Boolean ROM** (`video_rom.v`). The video is 175 keyframes, each 16x12 pixels at 1 bit per pixel, spaced evenly over the 219 s song (one new picture every 15,022 song ticks, 1.25 s). Each keyframe is the window consensus (per-pixel majority vote) of the source frames it stands for. The ROM is a `case` table on {keyframe, row} that synthesis turns into plain logic gates.
 - **No interpolation.** Each keyframe is held until the next one. The only smoothing is spatial: a Scale2x/EPX pass (4-neighbour corner rounding) turns 16x12 into 32x24, and each of those pixels is drawn as a 20x20 block to fill 640x480.
-- **Racing the beam** (`vga_sync.v`, `video_core.v`). There is no frame buffer. The keyframe index is latched once per VGA frame, in vertical blanking, so pictures change without tearing. During horizontal blanking the next coarse row is read from the ROM into two 16-bit row registers (`row_cur`, `row_nb`), so the ROM logic only has to settle between a registered address and a later latch, and Scale2x reads only flip-flops.
+- **Racing the beam** (`vga_sync.v`, `video_core.v`). There is no frame buffer. The keyframe index is latched once per VGA frame, in vertical blanking, so pictures change without tearing. During horizontal blanking the next coarse row is read from the ROM into two 16-bit row registers (`row_cur`, `row_nb`). The ROM logic therefore only has to settle between a registered address and a later latch, and Scale2x reads only flip-flops.
 - **Lock and pause.** The keyframe counter advances only on the song's 12 kHz enable, so picture and music stay locked, and `ui[0]` pauses both by stopping that enable. VGA sync keeps running while paused.
 
 All six colour outputs carry the same pixel bit, so the picture is pure black and white.
@@ -91,19 +89,29 @@ The audio is an unfiltered 1-bit square wave. The TT Audio PMOD low-pass filters
 
 ## Build and timing
 
-Hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14), build `ls64p-k175-noguard`: 0 routing DRC, Magic DRC, LVS and antenna errors, Tiny Tapeout precheck 13/13, 67.7% of the core in cells, Metal3 at 93.8% in global routing.
+The layout is the local build `ls64p-k175-noguard`, made with the Tiny Tapeout GF flow (LibreLane 3.0.14). It has 0 routing DRC, Magic DRC, LVS and antenna errors and passes the Tiny Tapeout precheck 13/13. Cells fill 67.7% of the core, and Metal3 is at 93.8% in global routing.
 
-175 keyframes needs the build recipe in `src/config.json`: relaxed slew and fanout limits for the first design repair, no delay cells as buffers, no clock NDR, repair after global routing, and cell padding at 68% placement density. A 185-keyframe build stopped at global routing.
+Getting to 175 keyframes takes the build recipe in `src/config.json`: relaxed slew and fanout limits for the first design repair, no delay cells as buffers, no clock NDR, repair after global routing, and cell padding at 68% placement density. I also tried 185 keyframes, but that build stopped at global routing.
 
-Timing at 25.175 MHz: +15.0 ns setup slack at the typical corner (25 C, 3.3 V) with no violations. The slow corner (125 C, 3.0 V) misses by 8.2 ns (10.9 ns with maximum wire RC). Every path that misses there has several clocks to settle by construction: the video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA without multicycle constraints counts them anyway.
+Timing at 25.175 MHz: +15.0 ns setup slack at the typical corner (25 C, 3.3 V) with no violations. The slow corner (125 C, 3.0 V) misses by 8.2 ns (10.9 ns with maximum wire RC). Every path that misses there has several clocks to settle by construction. The video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA reports these paths anyway, because it runs without multicycle constraints.
 
-Why 131 keyframes was the ceiling with the default flow (fanout experiment, December 2026): above it, the resizer that runs after global placement fails first. Each ROM address flip-flop drives 60 to 115 minimum-size gates and the shared decode terms ABC builds drive 20 to 58, so at the slow corner the resizer adds 600 to 900 buffers and upsizes 500+ gates, many only because their inputs still carry the 8 to 15 ns slews of those nets (+28 to +35k um2 in one step). Size 64 passed with 0 routing, DRC, LVS and antenna errors and all 13 precheck checks (52.9% Tiny Tapeout utilisation, 78.1% of the core in cells). Sizes 68, 72, 80 and 100 failed detailed placement (DPL-0036) during design repair or clock-tree synthesis, on a few cells near the top edge where the pins pull the logic; with the original TT03 player, size 52 was the largest that passed.
+### Why the default flow stopped at 131 keyframes
 
-Splitting the ROM into banks, each with its own copy of the address registers, does not help: ABC rebuilds the decode terms in every bank, so the high-fanout loads stay and the area grows (4 banks at 150 keyframes: +41 flip-flops, +4.3k um2, still 679 buffers and DPL-0036). `SYNTH_STRATEGY "AREA 3"` together with gating the ROM address with `vsync_in` (commit af18bc2; `rom_data` is never sampled during vertical sync) removes the placement wall (108 to 142 repair buffers, placement passes up to 220 keyframes, 82% of the core in cells), but then Metal3, the only horizontal routing layer, is over capacity: 109% at 150 keyframes (3,455 global-routing overflows; 106% with 2 ROM banks, 128% with 4), against 83.7% for the 131-keyframe build. AREA 3 also maps the design to about 30% more cells (3,472 against 2,704 at 150 keyframes). On this tile, more keyframes need fewer repair buffers rather than better buffering, which is what the `src/config.json` recipe provides without changing the RTL.
+I looked into this in a fanout experiment in December 2026. Above 131 keyframes, the resizer that runs after global placement is the first step to fail. Each ROM address flip-flop drives 60 to 115 minimum-size gates, and the shared decode terms that ABC builds drive 20 to 58. At the slow corner the resizer responds with 600 to 900 extra buffers and 500+ upsized gates, which takes 28k to 35k um2 in one step. Many of those gates are upsized only because their inputs still carry the 8 to 15 ns slews of those nets.
+
+Size 64 (131 keyframes) passed with 0 routing, DRC, LVS and antenna errors and all 13 precheck checks (52.9% Tiny Tapeout utilisation, 78.1% of the core in cells). Sizes 68, 72, 80 and 100 failed detailed placement (DPL-0036) during design repair or clock-tree synthesis, on a few cells near the top edge where the pins pull the logic; with the original TT03 player, size 52 was the largest that passed.
+
+Splitting the ROM into banks, each with its own copy of the address registers, does not help. ABC rebuilds the decode terms in every bank, so the high-fanout loads stay and the area grows (4 banks at 150 keyframes: +41 flip-flops, +4.3k um2, still 679 buffers and DPL-0036).
+
+`SYNTH_STRATEGY "AREA 3"`, together with gating the ROM address with `vsync_in`, does get past placement (commit af18bc2; `rom_data` is never sampled during vertical sync). It needs only 108 to 142 repair buffers, and placement passes up to 220 keyframes with 82% of the core in cells. Routing fails instead. Metal3, the only horizontal routing layer, goes to 109% at 150 keyframes (3,455 global-routing overflows; 106% with 2 ROM banks, 128% with 4), against 83.7% for the 131-keyframe build. AREA 3 also maps the design to about 30% more cells (3,472 against 2,704 at 150 keyframes).
+
+On this tile, more keyframes need fewer repair buffers rather than better buffering. The `src/config.json` recipe does that without changing the RTL.
 
 ## Lean song engine
 
-The TT03 player copied every table output into registers: the phrase id, the whole 32-bit phrase word, its lengths and note count, the frequency index and the divider, 101 flip-flops in the source and 175 after synthesis (Yosys turns each table's address register into a wider register on its data). The music is a pure function of time since reset, so the rewrite keeps only what counts time and reads everything else from the tables every tick. This takes about 9,600 um2 of GF180 cells instead of 22,900, which pays for more keyframes.
+The TT03 player copied every table output into registers: the phrase id, the whole 32-bit phrase word, its lengths and note count, the frequency index and the divider. That is 101 flip-flops in the source and 175 after synthesis, because Yosys turns each table's address register into a wider register on its data.
+
+The music depends only on the time since reset, so the rewrite keeps just the registers that count time and reads everything else from the tables on every tick. It takes about 9,600 um2 of GF180 cells instead of 22,900, and the area saved goes to more keyframes.
 
 | Register | Bits | Role |
 |---|---|---|
@@ -114,25 +122,35 @@ The TT03 player copied every table output into registers: the phrase id, the who
 | `counter` | 8 | Square-wave divider, unchanged |
 | `speaker` | 1 | Registered output, unchanged |
 
-Other savings: the clock enable is folded into the counters (`x + ce`) instead of an enable multiplexer per bit; the phrase-id table is written by song section (`a[7:4]` picks intro, verse or chorus, `a[3:0]` the phrase inside it); the phrase, tone and length codes in `song_rom.v` were picked by a simulated-annealing search on GF180 synthesis area. `src/song_rom.v` is generated by `tools/gen_song_rom.py` from the verbatim TT03 tables kept in `test/tt03_player_ref.v`, and the generator replays every note of the song through the new tables before writing them.
+A few smaller changes save area too:
 
-Checks (`make -C test song`): `test/compare_tb.v` runs the verbatim TT03 player next to the chip and compares the audio pin on every 12 kHz tick (300,000 ticks, plus 2,500 ticks with the real 2098 divider); `test/song_loop_tb.v` compares two whole song loops (9.5 million ticks, including the `song_wrap` pulse that restarts the video).
+- The clock enable is folded into the counters (`x + ce`) instead of using an enable multiplexer per bit.
+- The phrase-id table is written by song section: `a[7:4]` picks intro, verse or chorus, and `a[3:0]` the phrase inside it.
+- A simulated-annealing search on GF180 synthesis area picked the phrase, tone and length codes in `song_rom.v`.
 
-Ideas that did not pay off: picking octaves by tapping divider bits (a1k0n's trick) is not bit-exact here, because TT03's divider periods are `F + 1` ticks and half of its octave pairs differ by one tick, and the duty cycle would change; an LFSR for the 12 kHz divider or the square-wave divider saves nothing once the reload compare and the duty-cycle compare are counted; sharing the 12 kHz divider with the VGA counters would jitter the tick, since 2098 is not a multiple of 800.
+`src/song_rom.v` is generated by `tools/gen_song_rom.py` from the verbatim TT03 tables kept in `test/tt03_player_ref.v`, and the generator replays every note of the song through the new tables before writing them.
+
+`make -C test song` checks the rewrite against the original. `test/compare_tb.v` runs the verbatim TT03 player next to the chip and compares the audio pin on every 12 kHz tick (300,000 ticks, plus 2,500 ticks with the real 2098 divider). `test/song_loop_tb.v` compares two whole song loops (9.5 million ticks, including the `song_wrap` pulse that restarts the video).
+
+Some ideas did not pay off:
+
+- Picking octaves by tapping divider bits (a1k0n's trick) is not bit-exact here. TT03's divider periods are `F + 1` ticks and half of its octave pairs differ by one tick. The duty cycle would change too.
+- An LFSR for the 12 kHz divider or the square-wave divider saves nothing once the reload compare and the duty-cycle compare are counted.
+- Sharing the 12 kHz divider with the VGA counters would make the tick jitter, since 2098 is not a multiple of 800.
 
 For an add-on synth the player also exports `note_start` (one-tick strobe, with `ce`, when a note or rest starts) and `note_div` (the divider of the sounding note; period `note_div + 1` ticks, 0 = rest). The top level leaves both unconnected, so they cost nothing.
 
 ## Layout and submission
 
-The project is submitted as a custom GDS: `gds/`, `lef/` and `gl/` are the final GDS, LEF and powered netlist of the local build `ls64p-k175-noguard`, unchanged, and `.github/workflows/gds.yaml` packages them with `tt-gds-action/custom_gds` instead of running place and route again. This revision has no Metal4 art; the layout is exactly what the flow produced.
+The project is submitted as a custom GDS. `gds/`, `lef/` and `gl/` hold the final GDS, LEF and powered netlist of the local build `ls64p-k175-noguard`, unchanged. `.github/workflows/gds.yaml` packages them with `tt-gds-action/custom_gds` instead of running place and route again. This revision has no Metal4 art, so the layout is exactly what the flow produced.
 
-Checked before submission: Tiny Tapeout precheck 13/13 on this GDS (including the full KLayout GF180 DRC), and the flow's own checks on the same build: 0 routing DRC, Magic DRC, LVS and antenna errors.
+Before submission, this GDS passed the Tiny Tapeout precheck 13/13, including the full KLayout GF180 DRC. The flow's own checks on the same build found 0 routing DRC, Magic DRC, LVS and antenna errors.
 
 The TTGF26F chip (Tiny Tapeout project 7467) is tag `ttgf26f`: 131 keyframes plus 575 small Bad Apple!! frames drawn in floating Metal4 after place and route, with an art viewer that reads them back out of the GDS.
 
 ## Credits
 
-- **Original works**: *Bad Apple!!* is a song by ZUN (Team Shanghai Alice) from the Touhou Project, arranged by Alstroemeria Records (feat. nomico). The shadow-art video is by Anira. This project plays a simplified melody and low-resolution frames derived from these works; it does not claim them, and all rights remain with their owners.
+- **Original works**: *Bad Apple!!* is a song by ZUN (Team Shanghai Alice) from the Touhou Project, arranged by Alstroemeria Records (feat. nomico). The shadow-art video is by Anira. This project plays a simplified melody and low-resolution frames derived from these works. I do not claim them, and all rights remain with their owners.
 - **Song player**: adapted from [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple) (Apache-2.0).
-- **Source frames**: 80x60 1-bit frames from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player) (Apache-2.0); kept out of git, only the synthesized Boolean ROM is committed.
+- **Source frames**: 80x60 1-bit frames from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player) (Apache-2.0). The frames are kept out of git; only the synthesized Boolean ROM is committed.
 - **Prior art**: inspired by [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple) (Bad Apple video in pure gates on Tiny Tapeout).

@@ -1,11 +1,11 @@
 # Tests
 
-Every test runs from a clean checkout. The commands below run from the repository root (`make -C test ...`); `cd test` and then `make ...` works too. Each test prints a `PASS` or `FAIL` line and exits non-zero on failure. Outputs go to git-ignored places: `test/sim_build/`, `test/results.xml`, `test/tb.fst`, `test/out/`, `test/audio/out/` and `.scratch/`.
+Every test runs from a clean checkout. Run the commands below from the repository root (`make -C test ...`), or `cd test` and use plain `make ...`. Each test prints a `PASS` or `FAIL` line and exits non-zero on failure. Their output is git-ignored and goes to `test/sim_build/`, `test/results.xml`, `test/tb.fst`, `test/out/`, `test/audio/out/` and `.scratch/`.
 
 ## Requirements
 
-- [Icarus Verilog](https://steveicarus.github.io/iverilog/) (`iverilog` and `vvp`). CI uses the Ubuntu 24.04 package; tested locally with 13.0.
-- Python 3. Only the cocotb test needs packages: `pip install -r test/requirements.txt` (cocotb 2.1.0 and pytest; CI uses Python 3.11). Every other test uses the standard library only.
+- [Icarus Verilog](https://steveicarus.github.io/iverilog/) (`iverilog` and `vvp`). CI uses the Ubuntu 24.04 package, and I run 13.0 locally.
+- Python 3. Only the cocotb test needs packages: `pip install -r test/requirements.txt` (cocotb 2.1.0 and pytest; CI uses Python 3.11). The other tests only use the standard library.
 
 ## The tests
 
@@ -22,7 +22,7 @@ Every test runs from a clean checkout. The commands below run from the repositor
 
 To get through the 219 s song quickly, the video and audio testbenches set `SONG_DIV_MAX` to 0 instead of 2097 (one song tick per clock), the first part of `compare_tb.v` sets it to 1, and `song_loop_tb.v` drives the player with `ce = 1`. The second part of `compare_tb.v` and the cocotb test run the design exactly as it is on the chip.
 
-Lines to expect from `main`:
+On `main` you should see these lines:
 
 ```text
 COMPARE: fast_ticks=300000 mismatches=0 toggles=3844
@@ -45,7 +45,7 @@ The cocotb test also runs on the netlist of the submitted layout, `gl/tt_um_pcid
 make -C test GATES=yes PDK_ROOT=/path/to/pdk   # the folder that contains gf180mcuD/
 ```
 
-The layout was built with open_pdks `54435919abffb937387ec956209f9cf5fd2dfbee`; for example `ciel enable --pdk-family gf180mcu 54435919abffb937387ec956209f9cf5fd2dfbee` installs it under `~/.ciel`. A `test/gate_level_netlist.v` copied in by hand takes precedence over `gl/`. CI does not run this test, since the custom GDS flow has no gate-level job.
+The layout was built with open_pdks `54435919abffb937387ec956209f9cf5fd2dfbee`. One way to get it is `ciel enable --pdk-family gf180mcu 54435919abffb937387ec956209f9cf5fd2dfbee`, which installs it under `~/.ciel`. A `test/gate_level_netlist.v` copied in by hand takes precedence over `gl/`. CI does not run this test, since the custom GDS flow has no gate-level job.
 
 ## Full-chip simulation
 
