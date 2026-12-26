@@ -1,17 +1,17 @@
-# Automated Audio Verification
+# Audio test
 
-This suite verifies the melody produced by `tt_um_pcider_bad_apple_vga` (`uio_out[7]` / `uio_out[6]`) against the original TT03 Bad Apple!! reference recording (`tt03-bad-apple.wav`).
+This test checks the melody that comes out of `tt_um_pcider_bad_apple_vga` (`uio_out[7]` / `uio_out[6]`) against a recording of the original TT03 Bad Apple!! player (`tt03-bad-apple.wav`).
 
-## Method (Following a1k0n)
+## Method
 
-This flow follows the hardware audio prototyping and verification workflow Andy Sloane (a1k0n) documented for his Tiny Tapeout 8 entries:
+The method comes from Andy Sloane (a1k0n), who described how he prototyped and checked the audio of his Tiny Tapeout 8 entries:
 
 - [Pure Silicon Demo Coding: No CPU, No Memory, Just 4k Gates](https://www.a1k0n.net/2025/12/19/tiny-tapeout-demo.html) (Prototyping, Music, Synthesizer, Sigma-delta DAC, Retrospective)
 - [TT08 Nyan Cat chip page](https://tinytapeout.com/chips/tt08/tt_um_a1k0n_nyancat) and [a1k0n/tt08-nyan](https://github.com/a1k0n/tt08-nyan) (`verilator/` simulation and `scripts/ripmusic.py`)
 
-In that spirit, the test simulates the Verilog design cycle-by-cycle to stream the 1-bit audio pin into a 48 kHz WAV file, verifies the musical note sequence programmatically in Python, and optionally generates a side-by-side spectrogram and A/B stereo WAV for visual and listening checks.
+The test simulates the Verilog cycle by cycle, turns the 1-bit audio pin into a 48 kHz WAV file and checks the sequence of notes in Python. It can also make a side-by-side spectrogram and an A/B stereo WAV, so you can compare the two by eye and by ear.
 
-## Reference Characterization
+## The reference recording
 
 Inspecting `.scratch/ref/tt03-bad-apple.wav` (48 kHz, mono, 64-bit IEEE float, 215.059 s, 10,322,839 samples) shows:
 
@@ -19,9 +19,9 @@ Inspecting `.scratch/ref/tt03-bad-apple.wav` (48 kHz, mono, 64-bit IEEE float, 2
 - Apparent tick clock: `12,048.19 Hz` (`83 us` exact period, `3.984` samples per tick at 48 kHz; `1/12000 = 83.333 us` truncated to integer microseconds). Every one of its 81,731 transitions matches our RTL bitstream to within 0.50 samples (0.010 ms) at `3.984` samples/tick.
 - Duration difference (215.06 s vs 219.07 s): the active melody in `phrase_id_db.v` (phrases 1..152) lasts `2,591,064` ticks = `215.931 s` at the chip rate (`25,175,000 / 2098 = 11,999.523 Hz`), followed by silent default phrases filling the remaining ~3.14 s of the 219.07 s video window. Scaling `215.931 s` by the reference tick ratio (`12,048.19 / 11,999.52 = 1.004056`) gives `215.059 s`.
 
-## How to Run
+## How to run it
 
-CI mode (requires only `iverilog` and Python 3 stdlib; uses the committed 14 KB `tt03_reference_notes.json`):
+The CI mode compares against the committed 14 KB `tt03_reference_notes.json`. It only needs `iverilog` and the Python 3 standard library:
 
 ```bash
 make -C test audio
@@ -29,7 +29,7 @@ make -C test audio
 ./test/audio/run.sh
 ```
 
-Local full-WAV mode (compares directly against `.scratch/ref/tt03-bad-apple.wav`, cross-checks `.scratch/sim/bad_apple_audio.wav` if present, and writes `test/audio/out/spectrogram.png` and `test/audio/out/ab_compare.wav`):
+The full mode compares directly against `.scratch/ref/tt03-bad-apple.wav`. It also cross-checks `.scratch/sim/bad_apple_audio.wav` if that file is there, and writes `test/audio/out/spectrogram.png` and `test/audio/out/ab_compare.wav`:
 
 ```bash
 ./test/audio/run.sh --full
@@ -41,7 +41,7 @@ To regenerate `test/audio/tt03_reference_notes.json` from the local reference WA
 python3 test/audio/extract_reference.py
 ```
 
-## What It Checks
+## What it checks
 
 1. `tb_audio.v` simulates `tt_um_pcider_bad_apple_vga #(.SONG_DIV_MAX(12'd0))` for `2,628,840` ticks (`219.07 s`), asserting `uio_oe == 8'b1100_0000` and differential `uio_out[6] == ~uio_out[7]` on every tick and dumping `uio_out[7]` to `test/audio/out/ours_ticks.bin`.
 2. `test_audio.py` renders `test/audio/out/ours.wav` at 48 kHz using the chip clock-enable rate (`25,175,000 / 2098 Hz`), tracks fundamental pitch (10 ms hop, 32 ms window), extracts note onsets, aligns ours to the reference by 2D cross-correlation over tempo ratio and offset, and enforces:
