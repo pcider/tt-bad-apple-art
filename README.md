@@ -1,4 +1,6 @@
-# yt-video: Bad Apple!! but every frame is a working chip
+# yt-video: Bad Apple!! but every frame is a verified chip layout
+
+[![Watch the video on YouTube](https://i.ytimg.com/vi/Clic4RbdkD4/maxresdefault.jpg)](https://www.youtube.com/watch?v=Clic4RbdkD4)
 
 One chip layout per frame of the video: 6,510 layouts of the same circuit as the taped-out chip on [`main`](https://github.com/pcider/tt-bad-apple-art) ([Tiny Tapeout GF26g](https://tinytapeout.com/chips/ttgf26g/tt_um_pcider_bad_apple_vga/)). This branch has its own history. It holds the scripts that made the layouts and the videos.
 

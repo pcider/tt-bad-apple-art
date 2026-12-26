@@ -1,4 +1,4 @@
-# Bad Apple!! but every frame is a working chip: process and methodology
+# Bad Apple!! but every frame is a verified chip layout: process and methodology
 
 How 6,572 video frames became 6,510 separately placed, routed and checked chip layouts, and how the videos were made
 from them. The numbers come from the result files of the run (December 2026). Known limits are listed near the end.
@@ -122,7 +122,7 @@ shown. Failed frames and lost jobs come on top of that.
 - **Panels:** drawn from each chip's own GDS. The Metal4 panel uses a shading model of the metal and oxide layers, so it
   looks like a microscope photo, but it is a render.
 - **4K video** (`video/dense4k/`): both panels plus per-chip statistics.
-- **All-layers video** (`video/layers/`): 11 layers side by side, plus a stacked view.
+- **All-layers video** (`video/layers/`): 11 layers side by side, plus a stacked view, in 1080p or 4K.
 - **Rendering:** in short segments whose frame counts are checked before they are joined.
 - **Final checks:** 6,572 frames, full decode without errors, and source pictures compared with the original in every
   segment.
