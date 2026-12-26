@@ -4,7 +4,7 @@
 
 A GF180 Tiny Tapeout `1x1` port of [shadow1229's TT03 Bad Apple player](https://github.com/shadow1229/tt03-bad-apple) with *Bad Apple!!* silicon art on `Metal4`. It plays *Bad Apple!!* on a piezo speaker connected across `uo[0]` and `uo[1]` from a 12 kHz clock.
 
-- [Read the documentation for project](docs/info.md)
+- [Project documentation](docs/info.md)
 - [Read the art and GF180 constraint notes](docs/ART-NOTES.md)
 
 ## What is Tiny Tapeout?
@@ -15,7 +15,7 @@ To learn more and get started, visit https://tinytapeout.com.
 
 ## How it works
 
-- **Lean 33-FF song engine (`src/player.v`, `src/song_rom.v`)**: tick-for-tick identical to shadow1229's TT03 player (`test/compare_tb.v`: 3,000,000 ticks, 0 mismatches), storing the 153-phrase song in combinational ROMs instead of 175 flip-flops so the logic occupies ~20% of the `1x1` core.
+- **Lean 33-FF song engine (`src/player.v`, `src/song_rom.v`)**: plays tick for tick the same as shadow1229's TT03 player (`test/compare_tb.v`: 3,000,000 ticks, 0 mismatches). It keeps the 153-phrase song in combinational ROMs instead of 175 flip-flops, so the logic takes up ~20% of the `1x1` core.
 - **Silicon art overlay (`macros/badapple_art.gds`)**: 105 `48x36` frames from *Bad Apple!!* arranged across seven 35mm cinema film strips with sprocket holes plus `BAD APPLE!!` / `MAX` banners on `Metal4` (`0.40 um` pixel pitch, 0 KLayout GF180MCU DRC violations). Alternate `0.56 um` film-strip (`macros/badapple_art_filmstrip.*`) and split `Metal3`+`Metal4` (`macros/badapple_art_m3m4_split.*`) macros are also included.
 
 ## How to test
