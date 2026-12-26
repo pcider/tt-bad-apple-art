@@ -18,7 +18,7 @@ A chip that plays *Bad Apple!!* for 219 seconds: the melody on a speaker and the
 
 ## Bad Apple!! but every frame is a verified chip layout
 
-[![Watch the video on YouTube](https://i.ytimg.com/vi/Clic4RbdkD4/maxresdefault.jpg)](https://www.youtube.com/watch?v=Clic4RbdkD4)
+[![Watch the video on YouTube](https://raw.githubusercontent.com/pcider/tt-bad-apple-art/yt-video/video/thumbnail/youtube-play.jpg)](https://www.youtube.com/watch?v=Clic4RbdkD4)
 
 The [`yt-video`](https://github.com/pcider/tt-bad-apple-art/tree/yt-video) branch takes this circuit and gives every frame of the video its own chip layout: 6,510 of them, each placed, routed and checked so that its cells and wires draw the picture.
 
