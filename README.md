@@ -2,24 +2,24 @@
 
 # Bad Apple!! song + video in gates
 
-A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple!!* melody and shows the shadow-art video on a VGA monitor, with both stored entirely in standard-cell logic: no flash, no RAM, nothing external but a monitor and a speaker.
+A Tiny Tapeout chip (GF180, 1x2 tile) that plays the whole 219-second *Bad Apple!!* melody and shows the shadow-art video on a VGA monitor. Both are stored entirely in standard-cell logic, with no flash or RAM, and the only external parts are a monitor and a speaker.
 
 - [Datasheet: how it works, pinout, how to test](docs/info.md)
 - Try it in the browser: [VGA Playground](https://vga-playground.com/?repo=https://github.com/pcider/tt-bad-apple-art)
 
 ## How it works
 
-- **Song:** shadow1229's TT03 Bad Apple player, rewritten lean: the same 12 kHz bitstream, checked tick for tick against the original Verilog, from 33 flip-flops instead of 175 (about 9,600 um2 of cells instead of 22,900). The melody is 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop), driven differentially on `uio[7]` and `uio[6]`. With `ui[2] = 0` (default) it outputs the bit-exact TT03 1-bit square wave; with `ui[2] = 1`, `audio_synth.v` switches to a zero-DC 25% duty pulse wave at the same pitch with a per-note exponential decay envelope through a 7-bit first-order sigma-delta DAC at 25.175 MHz. `src/song_rom.v` is generated from the TT03 tables by `tools/gen_song_rom.py`.
-- **Video:** transform coded, after the transform study: 256 real frames (a new picture every 0.86 s over the whole song), each a whole-frame shift-add DCT (6x4 modes on a power-of-two basis, so every product is a shift) paired by a 2-point Walsh-Hadamard transform, stored as 1,097 non-zero 3-bit coefficients synthesised straight into gates. The decoder races the VGA beam at 640x480, 60 Hz with no frame buffer and no multipliers: one shared adder sums the vertical and temporal modes in horizontal blank and the horizontal modes during the line, giving a 64x48 grey image drawn on a Tiny VGA PMOD (`uo[7:0]`) as hard black and white by default (`ui[1] = 0`) or with a 2x2 frame-inverted Bayer dither over the 4 grey levels (`ui[1] = 1`).
+- **Song:** a lean rewrite of shadow1229's TT03 Bad Apple player. It uses 33 flip-flops instead of 175 (about 9,600 um2 of cells instead of 22,900) and puts out the same 12 kHz bitstream, checked tick for tick against the original Verilog. The melody is 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop), driven differentially on `uio[7]` and `uio[6]`. With `ui[2] = 0` (default) it outputs the bit-exact TT03 1-bit square wave. With `ui[2] = 1`, `audio_synth.v` switches to a zero-DC 25% duty pulse wave at the same pitch. Each note gets an exponential decay envelope, and the output goes through a 7-bit first-order sigma-delta DAC at 25.175 MHz. `src/song_rom.v` is generated from the TT03 tables by `tools/gen_song_rom.py`.
+- **Video:** transform coded, after the transform study: 256 real frames (a new picture every 0.86 s over the whole song), each a whole-frame shift-add DCT (6x4 modes on a power-of-two basis, so every product is a shift) paired by a 2-point Walsh-Hadamard transform, stored as 1,097 non-zero 3-bit coefficients synthesised straight into gates. The decoder races the VGA beam at 640x480, 60 Hz with no frame buffer and no multipliers. One shared adder sums the vertical and temporal modes in horizontal blank and the horizontal modes during the line. The result is a 64x48 grey image, drawn on a Tiny VGA PMOD (`uo[7:0]`) as hard black and white by default (`ui[1] = 0`) or with a 2x2 frame-inverted Bayer dither over the 4 grey levels (`ui[1] = 1`).
 - **Sync:** one 25.175 MHz clock. The song advances on a 12 kHz clock enable (25,175,000 / 2098), and the frame counter steps every 10,269 song ticks (latched in vertical blank), so picture and music stay locked. `ui[0]` pauses both.
 
 ## How to test
 
-1. Tiny VGA PMOD on the output header, TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) on the bidirectional header.
+1. Plug a Tiny VGA PMOD into the output header, and a TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) into the bidirectional header.
 2. Set the demo board clock to 25.175 MHz, `ui[0] = 0`, `ui[1] = 0`, `ui[2] = 0` (TT03 square) or `ui[2] = 1` (enhanced synth), and release `rst_n`.
 3. Video and song start together; `ui[0] = 1` pauses, `ui[1] = 1` selects dithered grey, `ui[2]` toggles the audio mode, and `rst_n` restarts.
 
-Simulation:
+In simulation:
 
 ```sh
 cd test
@@ -29,7 +29,7 @@ make audio                  # checks mode 0 melody against TT03 reference
 python3 audio/test_synth.py # checks mode 1 synth, envelope, DC, and pitch
 ```
 
-Song equivalence against the verbatim TT03 player (`test/tt03_player_ref.v`), from the repository root:
+To compare the song with the verbatim TT03 player (`test/tt03_player_ref.v`), run this from the repository root:
 
 ```sh
 iverilog -g2005 -o /tmp/cmp.vvp test/compare_tb.v $(grep -o '"[a-z_0-9]*\.v"' info.yaml | tr -d '"' | sed 's#^#src/#') && vvp /tmp/cmp.vvp | grep COMPARE
