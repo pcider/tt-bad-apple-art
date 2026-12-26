@@ -4,7 +4,7 @@
 
 A GF180 Tiny Tapeout port of [shadow1229's TT03 Bad Apple player](https://github.com/shadow1229/tt03-bad-apple): it plays *Bad Apple!!* on a piezo speaker connected across `uo[0]` and `uo[1]`. The design runs from a 12 kHz clock.
 
-- [Read the documentation for project](docs/info.md)
+- [Project documentation](docs/info.md)
 
 ## What is Tiny Tapeout?
 
