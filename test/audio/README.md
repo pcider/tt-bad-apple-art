@@ -13,15 +13,22 @@ In that spirit, the test simulates the Verilog design cycle-by-cycle to stream t
 
 ## Reference Characterization
 
-Inspecting `.scratch/ref/tt03-bad-apple.wav` (48 kHz, mono, 64-bit IEEE float, 215.059 s, 10,322,839 samples) shows:
+The reference is `generator/simulation.wav` from [shadow1229/tt03-bad-apple](https://github.com/shadow1229/tt03-bad-apple), a recording of the TT03 player's simulated output kept in that repository. It is 83 MB, so it is not in this repository; only the note list extracted from it is. To fetch it to the path the scripts expect:
+
+```bash
+mkdir -p .scratch/ref
+curl -L -o .scratch/ref/tt03-bad-apple.wav https://raw.githubusercontent.com/shadow1229/tt03-bad-apple/eb6a8d3c619ff265d46cbb70338d93dfe17556b9/generator/simulation.wav
+```
+
+Inspecting it (48 kHz, mono, 64-bit IEEE float, 215.059 s, 10,322,839 samples) shows:
 
 - Waveform: unfiltered 2-level digital square wave taking only `-0.75` and `+0.75`, after 56 leading `0.0` samples (1.17 ms), with no trailing silence.
 - Apparent tick clock: `12,048.19 Hz` (`83 us` exact period, `3.984` samples per tick at 48 kHz; `1/12000 = 83.333 us` truncated to integer microseconds). Every one of its 81,731 transitions matches our RTL bitstream to within 0.50 samples (0.010 ms) at `3.984` samples/tick.
-- Duration difference (215.06 s vs 219.07 s): the active melody (TT03 `phrase_id_db`, phrases 1..152) lasts `2,591,064` ticks = `215.931 s` at the chip rate (`25,175,000 / 2098 = 11,999.523 Hz`), followed by silent default phrases filling the remaining ~3.14 s of the 219.07 s video window. Scaling `215.931 s` by the reference tick ratio (`12,048.19 / 11,999.52 = 1.004056`) gives `215.059 s`.
+- Duration difference (215.06 s vs 219.07 s): the active melody (TT03 `phrase_id_db`, phrases 1..152) lasts `2,591,064` ticks = `215.931 s` at the chip rate (`25,175,000 / 2098 = 11,999.523 Hz`), followed by silent default phrases (phrases 153..255) until the phrase counter wraps at `4,743,368` ticks (395.3 s); the test captures the 219.07 s video window. Scaling `215.931 s` by the reference tick ratio (`12,048.19 / 11,999.52 = 1.004056`) gives `215.059 s`.
 
 ## How to Run
 
-CI mode (requires only `iverilog` and Python 3 stdlib; uses the committed 14 KB `tt03_reference_notes.json`):
+CI mode (requires only `iverilog` and Python 3 stdlib; uses the committed 14 KB `tt03_reference_notes.json`; CI runs it on every push):
 
 ```bash
 make -C test audio

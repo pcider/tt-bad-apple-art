@@ -20,3 +20,4 @@ yosys.log
 .scratch/
 test/*.fst
 __pycache__/
+*.fst.hier

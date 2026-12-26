@@ -45,4 +45,28 @@ jobs:
           path: |
             test/tb.fst
             test/results.xml
-            test/output/*
+
+  # The other tests in test/README.md: iverilog and the Python standard library only
+  checks:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [song-compare, song-loop, video, audio, generated]
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+
+      - name: Install iverilog
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: make -C test ${{ matrix.target }}
+        run: make -C test ${{ matrix.target }}
+
+      - name: upload video frames
+        if: matrix.target == 'video' && (success() || failure())
+        uses: actions/upload-artifact@v7
+        with:
+          name: video-frames
+          path: test/out/*.png

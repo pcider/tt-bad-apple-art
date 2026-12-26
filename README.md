@@ -36,25 +36,21 @@ On the demo board:
 1. Plug a Tiny VGA PMOD into the output header, and a TT Audio PMOD (or a piezo across `uio[7]` and `uio[6]`) into the bidirectional header.
 2. Select `tt_um_pcider_bad_apple_vga`, set the clock to 25.175 MHz, set `ui[0] = 0` and release `rst_n`.
 
-In simulation:
+In simulation, from the repository root:
 
 ```sh
-cd test
-make                  # VGA timing, audio and pause
-make audio            # melody against the TT03 recording
-bash run_video.sh     # renders frames and checks them pixel for pixel
+make -C test              # VGA timing, audio and pause (needs cocotb)
+make -C test song         # song player against the original TT03 player
+make -C test video        # whole frames, checked pixel for pixel
+make -C test audio        # melody against the TT03 recording
+make -C test generated    # the ROM files match their generators
 ```
 
-To compare the song with the original TT03 player, from the repository root:
-
-```sh
-iverilog -g2005 -o /tmp/cmp.vvp test/compare_tb.v $(grep -o '"[a-z_0-9]*\.v"' info.yaml | tr -d '"' | sed 's#^#src/#') && vvp /tmp/cmp.vvp | grep COMPARE
-iverilog -g2005 -o /tmp/loop.vvp test/song_loop_tb.v src/player.v src/song_rom.v && vvp /tmp/loop.vvp   # two whole song loops
-```
+[test/README.md](test/README.md) explains each test and its expected output. All of them run in GitHub Actions on every push.
 
 ## Building it
 
-- **ROMs:** `tools/gen_song_rom.py` writes `src/song_rom.v`. `tools/gen_video_rom.py --keyframes 175` writes `src/video_rom.v` from 80x60 1-bit frames, which are not included.
+- **ROMs:** `tools/gen_song_rom.py` writes `src/song_rom.v`. `tools/gen_video_rom.py --keyframes 175` writes `src/video_rom.v` from 80x60 1-bit frames, which are not included (`make -C test generated` downloads them).
 - **Layout:** `gds/`, `lef/` and `gl/` hold the exact layout that was checked and submitted. The `gds` workflow packages those files and does not run the flow again.
 - **Why 175 keyframes:** it is the most that routed in this tile. The default flow stopped at 131, and the settings in `src/config.json` made the difference. The [datasheet](docs/info.md) has the details.
 
