@@ -9,16 +9,16 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-This project plays the full 219-second *Bad Apple!!* chiptune melody alongside synchronized 640x480 @ 60 Hz VGA silhouette video, stored entirely in GF180 standard-cell logic gates on a 1x2 Tiny Tapeout tile with zero external memory.
+This 1x2 Tiny Tapeout tile plays the full 219-second *Bad Apple!!* chiptune melody together with a synchronized silhouette video on a 640x480, 60 Hz VGA monitor. Both are stored entirely in GF180 standard-cell logic, with no external memory.
 
-- **Single-clock architecture (25.175 MHz)**: A modulo-2098 counter generates a single-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error) with no derived clocks.
-- **Song engine (`player.v`, `song_rom.v`, `audio_synth.v`)**: Plays exactly the same 12 kHz bitstream as `shadow1229/tt03-bad-apple` (checked tick for tick against the original Verilog) from 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop). It is a lean rewrite: 33 flip-flops instead of 175 and about 9,600 um2 of GF180 cells instead of 22,900 (see "Lean song engine" below). With `ui[2] = 0` (default), it drives the original TT03 1-bit square wave differentially on `uio[7]` and `uio[6]`. With `ui[2] = 1`, `audio_synth` replaces the square wave with a zero-DC 25% duty pulse wave at the same pitch, shaped by a per-note exponential decay envelope (max at note start, decaying ~23.4 times/s with a floor of 1 so it reaches 0 cleanly) and output through a 7-bit first-order sigma-delta DAC running at 25.175 MHz (centered at exact mid-rail 64/128 so note attacks and rests produce no DC offset or thump).
-- **Synchronized video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
-  - Stores **131 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.598 fps`, one new picture every 1.7 s), scaled 20x20 per half-coarse pixel to fill the entire 640x480 VGA frame cleanly.
-  - **Smooth edges (`ui[1] = 0`, default)**: reuses the two registered coarse row buffers (`row_cur`, `row_nb`) and symmetric up/down pixel-repeat counters (`x_sub`, `y_sub`) to evaluate a multiplier-free piecewise-linear signed distance along 45-degree corners, horizontal/vertical edges, and checkerboard junctions, producing a 4-bit grey level (`0..12`). A 2x2 Bayer ordered dither with full frame-parity inversion (`t -> 3 - t` on alternate frames) quantizes this to 2-bit greyscale (`0..3`) on the Tiny VGA PMOD.
+- **One clock (25.175 MHz)**: A modulo-2098 counter makes a one-cycle 12 kHz clock enable (`25,175,000 / 2098 = 11,999.523 Hz`, -0.0040% error). There are no derived clocks.
+- **Song engine (`player.v`, `song_rom.v`, `audio_synth.v`)**: Plays exactly the same 12 kHz bitstream as `shadow1229/tt03-bad-apple` (checked tick for tick against the original Verilog) from 153 phrase ids pointing at 22 phrases of up to 8 notes (215.9 s of music in a 219 s loop). It is a lean rewrite with 33 flip-flops instead of 175 and about 9,600 um2 of GF180 cells instead of 22,900 (see "Lean song engine" below). With `ui[2] = 0` (default), it drives the original TT03 1-bit square wave differentially on `uio[7]` and `uio[6]`. With `ui[2] = 1`, `audio_synth` replaces the square wave with a zero-DC 25% duty pulse wave at the same pitch. An exponential decay envelope shapes each note (max at note start, decaying ~23.4 times/s with a floor of 1 so it reaches 0 cleanly). The output goes through a 7-bit first-order sigma-delta DAC running at 25.175 MHz, centered at exact mid-rail (64/128) so that note attacks and rests produce no DC offset or thump.
+- **Video engine (`vga_sync.v`, `video_core.v`, `video_rom.v`)**:
+  - Stores **131 window-consensus keyframes** at `16x12` coarse resolution spanning the full 219.07 s (`0.598 fps`, one new picture every 1.7 s), scaled 20x20 per half-coarse pixel to fill the 640x480 VGA frame.
+  - **Smooth edges (`ui[1] = 0`, default)**: reuses the two registered coarse row buffers (`row_cur`, `row_nb`) and symmetric up/down pixel-repeat counters (`x_sub`, `y_sub`) to evaluate a multiplier-free piecewise-linear signed distance along 45-degree corners, horizontal/vertical edges, and checkerboard junctions. The result is a 4-bit grey level (`0..12`). A 2x2 Bayer ordered dither with full frame-parity inversion (`t -> 3 - t` on alternate frames) quantizes this to 2-bit greyscale (`0..3`) on the Tiny VGA PMOD.
   - **Hard edges (`ui[1] = 1`)**: selects the original symmetric 4-neighbor Scale2x/EPX corner rounding in pure black and white (`32x24` effective blocks).
-  - The keyframe counter advances strictly on the 12 kHz song enable (`20,067` ticks per keyframe), keeping audio and video locked across the full 219 s and pausing/restarting together.
-  - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`) so ROM combinational depth only has to meet one 39.7 ns clock period and pixel rendering reads purely from flip-flops.
+  - The keyframe counter advances only on the 12 kHz song enable (`20,067` ticks per keyframe), so audio and video stay locked for the full 219 s and pause and restart together.
+  - During vertical and horizontal blanking, `video_core` latches `video_rom` rows into two 16-bit row registers (`row_cur` and `row_nb`). The ROM logic then only has to settle within one 39.7 ns clock period, and pixels are drawn only from flip-flops.
 
 ## Pinout
 
@@ -40,14 +40,14 @@ This project plays the full 219-second *Bad Apple!!* chiptune melody alongside s
 | `uio[6]` | Output | Inverted 1-bit audio (`audio -`, differential piezo/speaker) |
 | `uio[5:0]` | Input (Hi-Z) | Unused (`uio_oe = 8'b1100_0000`) |
 
-The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LSB colour bits (`R0, G0, B0`) are driven identically, producing 4-level greyscale with 2x2 frame-inverted Bayer dithering in smooth mode (`ui[1] = 0`) or pure black-and-white silhouettes in hard mode (`ui[1] = 1`).
+The three MSB colour bits (`R1, G1, B1`) are driven identically, and so are the three LSB colour bits (`R0, G0, B0`). That gives 4-level greyscale with 2x2 frame-inverted Bayer dithering in smooth mode (`ui[1] = 0`) or pure black-and-white silhouettes in hard mode (`ui[1] = 1`).
 
 ## How to test
 
 1. Plug a **Tiny VGA PMOD** into the `uo` output PMOD header and connect a 640x480 VGA monitor.
 2. Plug a **TT Audio PMOD** into the `uio` bidirectional PMOD header (uses `uio[7]`), or connect a piezo speaker across `uio[7]` (`audio +`) and `uio[6]` (`audio -`).
 3. Configure the Tiny Tapeout demo board RP2040 clock to **25.175 MHz** (`clock_hz: 25175000`), set `ui[0] = 0`, `ui[1] = 0`, and `ui[2] = 0` (TT03 square wave) or `ui[2] = 1` (enhanced 25% pulse + decay + sigma-delta DAC), and release `rst_n`.
-4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Flip `ui[0]` high at any time to pause both audio and video while keeping the VGA monitor synced; flip `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1); toggle `ui[2]` at any time to switch audio modes; pulse `rst_n` low to restart from the beginning.
+4. The video and melody start together from `t = 0` and stay locked for the full 219 s. Set `ui[0]` high at any time to pause both audio and video; the VGA monitor stays in sync. Set `ui[1]` high to switch between smooth dithered edges (0) and hard black/white Scale2x blocks (1). Toggle `ui[2]` at any time to switch audio modes. Pulse `rst_n` low to restart from the beginning.
 
 ## External hardware
 
@@ -58,17 +58,19 @@ The three MSB colour bits (`R1, G1, B1`) are driven identically and the three LS
 
 `src/video_rom.v` and `tools/video_params.json` are generated from the 80x60 1-bit source frames by `tools/gen_video_rom.py`:
 
-- `--size <10..100>`: Single scaling knob: the percentage of the full 204-keyframe ROM to keep. The committed design uses `--size 64` (131 keyframes, 85.7% time-averaged accuracy), paid for by the lean song engine. Hardened locally with the Tiny Tapeout GF flow (LibreLane 3.0.14): size 64 passes with 0 routing/DRC/LVS/antenna errors and all 13 precheck checks (52.9% Tiny Tapeout utilisation, 78.1% of the core in cells); sizes 68, 72, 80 and 100 fail detailed placement (DPL-0036) during design repair or clock-tree synthesis, on a few cells near the top edge where the pins pull the logic (size 80 also fails with the default 60% placement density). The resizer adds 600 to 900 buffers to the ROM's high-fanout nets, so post-repair area, not synthesis area, is the limit. With the original TT03 player, 52 was the largest size that passed.
+- `--size <10..100>`: The percentage of the full 204-keyframe ROM to keep. The committed design uses `--size 64` (131 keyframes, 85.7% time-averaged accuracy), which fits because of the lean song engine. In local builds with the Tiny Tapeout GF flow (LibreLane 3.0.14), size 64 passes with 0 routing/DRC/LVS/antenna errors and all 13 precheck checks (52.9% Tiny Tapeout utilisation, 78.1% of the core in cells); sizes 68, 72, 80 and 100 fail detailed placement (DPL-0036) during design repair or clock-tree synthesis, on a few cells near the top edge where the pins pull the logic (size 80 also fails with the default 60% placement density). The resizer adds 600 to 900 buffers to the ROM's high-fanout nets, so post-repair area, not synthesis area, is the limit. With the original TT03 player, 52 was the largest size that passed.
 - `--strategy <5|3b>`: Encoding strategy (`5` = half-res Boolean ROM + Scale2x, default; `3b` = polarity-aware 8-band contour with K=4 temporal interpolation).
 - `--res <WxH>`: Effective resolution (`32x24` default, `40x30`, `48x36`, `64x48`).
 - `--keyframes <N>` or `--fps <F>`: Override keyframe count directly.
 - `--select <consensus|midpoint>`: Window majority-vote consensus (default) or midpoint snapshot per keyframe.
 
-Timing at 25.175 MHz (size 64): +11.0 ns setup slack at the typical corner (25 C, 3.3 V) and no violations; the slow corner (125 C, 3.0 V) misses by 15.9 ns (19.3 ns with maximum wire RC). Every path that misses at the slow corner has several clocks to settle by construction: the video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA without multicycle constraints counts them anyway. If CI placement or routing ever fails, step `--size` down (`52`, 106 keyframes, passed with the original, larger song engine).
+Timing at 25.175 MHz (size 64): +11.0 ns setup slack at the typical corner (25 C, 3.3 V) and no violations. The slow corner (125 C, 3.0 V) misses by 15.9 ns (19.3 ns with maximum wire RC). Every path that misses at the slow corner has several clocks to settle by construction. The video ROM address is registered at least 4 clocks before a row is latched, and the song state changes once every 2098 clocks (its long table paths are all gated by the 12 kHz enable). STA reports them anyway, because it runs without multicycle constraints. If CI placement or routing ever fails, step `--size` down (`52`, 106 keyframes, passed with the original, larger song engine).
 
 ## Lean song engine
 
-The TT03 player copied every table output into registers: the phrase id, the whole 32-bit phrase word, its lengths and note count, the frequency index and the divider, 101 flip-flops in the source and 175 after synthesis (Yosys turns each table's address register into a wider register on its data). The music is a pure function of time since reset, so the rewrite keeps only what counts time and reads everything else from the tables every tick:
+The TT03 player copied every table output into registers: the phrase id, the whole 32-bit phrase word, its lengths and note count, the frequency index and the divider. That is 101 flip-flops in the source and 175 after synthesis, because Yosys turns each table's address register into a wider register on its data.
+
+The music depends only on the time since reset, so the rewrite keeps just the registers that count time and reads everything else from the tables on every tick:
 
 | Register | Bits | Role |
 |---|---|---|
@@ -79,11 +81,21 @@ The TT03 player copied every table output into registers: the phrase id, the who
 | `counter` | 8 | Square-wave divider, unchanged |
 | `speaker` | 1 | Registered output, unchanged |
 
-Other savings: the clock enable is folded into the counters (`x + ce`) instead of an enable multiplexer per bit; the phrase-id table is written by song section (`a[7:4]` picks intro, verse or chorus, `a[3:0]` the phrase inside it); the phrase, tone and length codes in `song_rom.v` were picked by a simulated-annealing search on GF180 synthesis area. `src/song_rom.v` is generated by `tools/gen_song_rom.py` from the verbatim TT03 tables kept in `test/tt03_player_ref.v`, and the generator replays every note of the song through the new tables before writing them.
+A few smaller changes save area too:
 
-Checks: `test/compare_tb.v` runs the verbatim TT03 player next to the chip and compares the audio pin on every 12 kHz tick (300,000 ticks, plus 2,500 ticks with the real 2098 divider); `test/song_loop_tb.v` compares two whole song loops (9.5 million ticks, including the `song_wrap` pulse that restarts the video).
+- The clock enable is folded into the counters (`x + ce`) instead of using an enable multiplexer per bit.
+- The phrase-id table is written by song section: `a[7:4]` picks intro, verse or chorus, and `a[3:0]` the phrase inside it.
+- A simulated-annealing search on GF180 synthesis area picked the phrase, tone and length codes in `song_rom.v`.
 
-Ideas that did not pay off: picking octaves by tapping divider bits (a1k0n's trick) is not bit-exact here, because TT03's divider periods are `F + 1` ticks and half of its octave pairs differ by one tick, and the duty cycle would change; an LFSR for the 12 kHz divider or the square-wave divider saves nothing once the reload compare and the duty-cycle compare are counted; sharing the 12 kHz divider with the VGA counters would jitter the tick, since 2098 is not a multiple of 800.
+`src/song_rom.v` is generated by `tools/gen_song_rom.py` from the verbatim TT03 tables kept in `test/tt03_player_ref.v`, and the generator replays every note of the song through the new tables before writing them.
+
+Two testbenches check the rewrite. `test/compare_tb.v` runs the verbatim TT03 player next to the chip and compares the audio pin on every 12 kHz tick (300,000 ticks, plus 2,500 ticks with the real 2098 divider). `test/song_loop_tb.v` compares two whole song loops (9.5 million ticks, including the `song_wrap` pulse that restarts the video).
+
+Some ideas did not pay off:
+
+- Picking octaves by tapping divider bits (a1k0n's trick) is not bit-exact here. TT03's divider periods are `F + 1` ticks and half of its octave pairs differ by one tick. The duty cycle would change too.
+- An LFSR for the 12 kHz divider or the square-wave divider saves nothing once the reload compare and the duty-cycle compare are counted.
+- Sharing the 12 kHz divider with the VGA counters would make the tick jitter, since 2098 is not a multiple of 800.
 
 For an add-on synth the player also exports `note_start` (one-tick strobe, with `ce`, when a note or rest starts) and `note_div` (the divider of the sounding note; period `note_div + 1` ticks, 0 = rest). The top level leaves both unconnected, so they cost nothing.
 
