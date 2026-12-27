@@ -1,10 +1,10 @@
 # Experiments
 
-`main` is the design for TTGF26G (GF180, 1x2 tile): the whole *Bad Apple!!* song from a lean 33-flip-flop song engine and 175 evenly spaced keyframes of 16x12 video smoothed with Scale2x to 32x24 and drawn on VGA. Its layout is the local build `ls64p-k175-noguard` (precheck 13/13, worst setup slack -10.9 ns at the slow corner), submitted unchanged as a custom GDS.
+`main` is the design for TTGF26G (GF180, 1x2 tile). It plays the whole *Bad Apple!!* song from a lean 33-flip-flop song engine, and draws 175 evenly spaced keyframes of 16x12 video on VGA, smoothed to 32x24 with Scale2x. Its layout is the local build `ls64p-k175-noguard` (precheck 13/13, worst setup slack -10.9 ns at the slow corner), submitted unchanged as a custom GDS.
 
 Tag `ttgf26f` (d3af3a0) is what TTGF26F taped out as project 7467: 131 keyframes from the local build `ls64-recipe-pad` (precheck 13/13, worst setup slack -3.9 ns at the slow corner), 575 small Bad Apple frames drawn in Metal4 after place and route, and an art viewer that reads them back out of the GDS. That custom GDS with the art passed the precheck job in GitHub Actions.
 
-Everything else that was tried on the way is kept on its own branch, listed below by family.
+Everything else I tried on the way is on its own branch, listed below by family.
 
 ## How to look at a branch
 
@@ -16,13 +16,13 @@ cd tt-bad-apple-art
 git switch bad-apple-video-ls64-k175
 ```
 
-Each branch has its own README and datasheet (`docs/info.md`); on a few of the prototype branches these still describe the design the branch started from, so the commit messages are the better guide there. The `bad-apple`, `bad-apple-art*`, `bad-apple-1x1-art` and `bad-apple-video-*` branches come from the development repository and share no history with `main`, so compare them with each other rather than with `main`. The `bad-apple-vga*` and `bad-apple-2x2-*` branches do share history with `main`.
+Each branch has its own README and datasheet (`docs/info.md`). On a few of the prototype branches these still describe the design the branch started from, so go by the commit messages there. The `bad-apple`, `bad-apple-art*`, `bad-apple-1x1-art` and `bad-apple-video-*` branches come from the development repository and share no history with `main`, so compare them with each other rather than with `main`. The `bad-apple-vga*` and `bad-apple-2x2-*` branches do share history with `main`.
 
-Chip-simulation and preview videos were made for many of these builds, but they are not in the repository.
+I made chip-simulation and preview videos for many of these builds, but they are not in the repository.
 
 ## Reading the tables
 
-- **Result** comes from local LibreLane runs of the Tiny Tapeout GF180 flow; the name in the cell is the local build. "Precheck 13/13" means all 13 Tiny Tapeout prechecks passed. Worst setup slack is at 25.175 MHz and is set by the slow corner (125 C, 3.0 V); every passing build here has positive slack at the typical corner.
+- **Result** comes from local LibreLane runs of the Tiny Tapeout GF180 flow, and the name in the cell is the local build. "Precheck 13/13" means all 13 Tiny Tapeout prechecks passed. Worst setup slack is at 25.175 MHz and is set by the slow corner (125 C, 3.0 V); every passing build here has positive slack at the typical corner.
 - **Verdict**: *main* is what `main` ships or its direct history; *alternative* is a complete design that passed precheck (or routed cleanly) and could stand in for `main`; *dropped* did not fit or was abandoned; *research* is a prototype, a study or a capacity probe that was not meant to ship as it is.
 - **Art test**: Bad Apple film-strip art drawn into the free Metal4 of the branch's routed layout after place and route (at least 0.31 um from existing Metal4, inside the macro's Metal4 obstruction, at least 4.5 um from every tile edge), then the 13 prechecks rerun on the new GDS. "pass: 176 frames (15 whole), 6,501 um2" means precheck 13/13 with 176 frames drawn, 15 of them not cut by wiring, covering 6,501 um2. Every layout tested passed; the art GDS files are not on these branches.
 

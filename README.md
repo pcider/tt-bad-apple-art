@@ -29,7 +29,7 @@ The [`yt-video`](https://github.com/pcider/tt-bad-apple-art/tree/yt-video) branc
 
 - **Song:** 153 phrase ids point at 22 short phrases, played as a 1-bit square wave on `uio[7]` (inverted on `uio[6]`). It is a smaller rewrite of shadow1229's TT03 player, with 33 flip-flops instead of 175, checked tick for tick against the original.
 - **Video:** 175 keyframes, one every 1.25 seconds, stored as 16x12 pixels and smoothed to 32x24. They are drawn straight to 640x480 VGA at 60 Hz on `uo[7:0]`, with no frame buffer.
-- **Sync:** song and video share one clock, so they stay locked. `ui[0] = 1` pauses both, and a pulse on `rst_n` restarts them.
+- **Sync:** song and video run from the same clock, so they cannot drift apart. `ui[0] = 1` pauses both, and a pulse on `rst_n` restarts them.
 
 ## How to test
 
@@ -53,8 +53,8 @@ make -C test generated    # the ROM files match their generators
 ## Building it
 
 - **ROMs:** `tools/gen_song_rom.py` writes `src/song_rom.v`. `tools/gen_video_rom.py --keyframes 175` writes `src/video_rom.v` from 80x60 1-bit frames, which are not included (`make -C test generated` downloads them).
-- **Layout:** `gds/`, `lef/` and `gl/` hold the exact layout that was checked and submitted. The `gds` workflow packages those files and does not run the flow again.
-- **Why 175 keyframes:** it is the most that routed in this tile. The default flow stopped at 131, and the settings in `src/config.json` made the difference. The [datasheet](docs/info.md) has the details.
+- **Layout:** `gds/`, `lef/` and `gl/` hold the exact layout that was checked and submitted. The `gds` workflow packages those files without running the flow again.
+- **Why 175 keyframes:** that is the most I could get to route in this tile. The default flow stopped at 131, and the settings in `src/config.json` got it to 175. The [datasheet](docs/info.md) has the details.
 
 ## Other versions
 
@@ -67,4 +67,4 @@ The song player is a port of [shadow1229/tt03-bad-apple](https://github.com/shad
 
 The source frames come from [shadow1229/tt07-vga-player](https://github.com/shadow1229/tt07-vga-player). Prior art for video in gates: [spherule-dev/ttihp-bad-apple](https://github.com/spherule-dev/ttihp-bad-apple).
 
-*Bad Apple!!* is a song by ZUN (Team Shanghai Alice) from the Touhou Project, arranged by Alstroemeria Records (feat. nomico). The shadow-art video is by Anira. This project plays a simplified melody and low-resolution frames derived from these works. It does not claim them, and all rights remain with their owners.
+*Bad Apple!!* is a song by ZUN (Team Shanghai Alice) from the Touhou Project, arranged by Alstroemeria Records (feat. nomico). The shadow-art video is by Anira. This project plays a simplified melody and low-resolution frames derived from these works. I do not claim them, and all rights remain with their owners.
